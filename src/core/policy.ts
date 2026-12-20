@@ -28,6 +28,8 @@ export const PolicySchema = z.object({
     .object({
       max_transaction: amount.optional(),
       max_daily_spend: amount.optional(),
+      /** The agent's ERC-4337 smart account. execute()/executeBatch() on it are unpacked and checked call by call. */
+      account: z.string().optional(),
     })
     .default({}),
   permissions: z
@@ -72,6 +74,7 @@ export interface Policy {
   network: { name: string; chainId?: number };
   maxTransaction?: bigint;
   maxDailySpend?: bigint;
+  account?: Address;
   allowedContracts: ContractRef[];
   blockedContracts: ContractRef[];
   allowUnlimitedApprovals: boolean;
@@ -102,6 +105,7 @@ export function compilePolicy(input: unknown): Policy {
     network: { name: p.network.name, chainId: p.network.chain_id },
     maxTransaction: p.wallet.max_transaction !== undefined ? parsePolicyAmount(p.wallet.max_transaction) : undefined,
     maxDailySpend: p.wallet.max_daily_spend !== undefined ? parsePolicyAmount(p.wallet.max_daily_spend) : undefined,
+    account: p.wallet.account ? normalizeAddress(p.wallet.account, "wallet.account") : undefined,
     allowedContracts: refs(p.permissions.allowed_contracts, "allowed_contracts"),
     blockedContracts: refs(p.permissions.blocked_contracts, "blocked_contracts"),
     allowUnlimitedApprovals: p.permissions.allow_unlimited_approvals,
@@ -133,5 +137,6 @@ export function loadPolicy(path = DEFAULT_POLICY_FILE): Policy {
 export function labelFor(policy: Policy, address?: Address): string | undefined {
   if (!address) return undefined;
   const a = address.toLowerCase();
+  if (policy.account?.toLowerCase() === a) return "Agent account";
   return [...policy.allowedContracts, ...policy.blockedContracts].find((c) => c.address.toLowerCase() === a)?.label;
 }

@@ -6,13 +6,13 @@ import { offlineAnalysis } from "../src/core/analyzer.js";
 import { parsePolicyAmount, parseTxValue } from "../src/core/amount.js";
 import { compilePolicy, parsePolicyYaml } from "../src/core/policy.js";
 import { renderPolicy, DEFAULT_ANSWERS } from "../src/commands/init.js";
-import { DEMO, DEMO_POLICY_YAML, SCENARIOS } from "../src/demo/scenarios.js";
+import { ATTACKS, DEMO, DEMO_POLICY_YAML, SCENARIOS } from "../src/demo/scenarios.js";
 
 const policy = parsePolicyYaml(DEMO_POLICY_YAML);
 const rules = (v: ReturnType<typeof evaluate>) => v.findings.map((f) => f.rule);
 
 describe("demo scenarios", () => {
-  for (const s of SCENARIOS) {
+  for (const s of [...SCENARIOS, ...ATTACKS]) {
     it(`${s.file} → ${s.expect}`, () => {
       const v = evaluate(s.tx, policy);
       expect(v.decision).toBe(s.expect);

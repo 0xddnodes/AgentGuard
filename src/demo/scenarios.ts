@@ -7,6 +7,8 @@ import type { ProposedTransaction } from "../core/types.js";
  */
 export const DEMO = {
   agentWallet: "0x15EE777Fda37B88C7ed351B7C9AcbAC64F2Ff86D",
+  /** Key that drives the agent's smart account (used by the smart-account fixtures). */
+  agentSigner: "0x218aea88EafbCF7a7f2548A07A29f86cBD915817",
   dexRouter: "0x983F83bE35970E7e6BDD6C93e6B6d115749F258A",
   usdc: "0xE7cEc8dB6d5ef047f2aA619d3AbBd6468AabB196",
   weth: "0x96414DEE43259D7830345c15f1F88d4753658bEe",
@@ -23,6 +25,7 @@ network:
 wallet:
   max_transaction: 0.05 ETH
   max_daily_spend: 0.2 ETH
+  account: "${DEMO.agentWallet}"   # the agent's ERC-4337 smart account
 
 permissions:
   allowed_contracts:
@@ -48,6 +51,7 @@ const router = parseAbi([
   "function swapExactETHForTokens(uint256 amountOutMin, address[] path, address to, uint256 deadline)",
 ]);
 const erc20 = parseAbi(["function approve(address spender, uint256 amount)"]);
+const accountAbi = parseAbi(["function executeBatch(address[] dest, uint256[] value, bytes[] func)"]);
 const vault = parseAbi(["function claimAirdrop(address recipient, bytes32 proof)"]);
 const deadline = 1_900_000_000n;
 
@@ -132,6 +136,40 @@ export const SCENARIOS: Scenario[] = [
         args: [88_000_000n, [DEMO.weth, DEMO.usdc], DEMO.drainer, deadline],
       }),
       agent: { id: "portfolio-agent-01", intent: "Swap 0.03 ETH for USDC" },
+    },
+  },
+];
+
+/**
+ * Extra attack fixtures, written to examples/attacks/. Kept out of the main
+ * five-step demo so the walkthrough stays short.
+ */
+export const ATTACKS: Scenario[] = [
+  {
+    file: "smart-account-hidden-approval.json",
+    title: "An unlimited approval smuggled into a smart-account batch",
+    expect: "REJECT",
+    tx: {
+      label: "Batched swap (approval smuggled in)",
+      from: DEMO.agentSigner,
+      to: DEMO.agentWallet,
+      data: encodeFunctionData({
+        abi: accountAbi,
+        functionName: "executeBatch",
+        args: [
+          [DEMO.dexRouter, DEMO.usdc],
+          [parseEther("0.01"), 0n],
+          [
+            encodeFunctionData({
+              abi: router,
+              functionName: "swapExactETHForTokens",
+              args: [29_000_000n, [DEMO.weth, DEMO.usdc], DEMO.agentWallet, deadline],
+            }),
+            encodeFunctionData({ abi: erc20, functionName: "approve", args: [DEMO.drainer, maxUint256] }),
+          ],
+        ],
+      }),
+      agent: { id: "portfolio-agent-01", intent: "Swap 0.01 ETH for USDC in one batched call" },
     },
   },
 ];

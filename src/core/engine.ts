@@ -1,6 +1,11 @@
 import type { Address } from "viem";
 import { fmtEth } from "./amount.js";
 import { decodeTransaction } from "./decoder.js";
+
+/** The transaction plus every call nested inside it. */
+export function flattenCalls(tx: DecodedTransaction): DecodedTransaction[] {
+  return [tx, ...(tx.calls ?? []).flatMap(flattenCalls)];
+}
 import { labelFor, type Policy } from "./policy.js";
 import type {
   AiAnalysis,
@@ -96,6 +101,8 @@ export const RULES: Record<string, Rule> = {
 
   "unknown-contract": (tx, p) => {
     if (tx.category === "native-transfer") return [];
+    // Calls into the agent's own smart account are fine; what it executes is checked call by call.
+    if (tx.category === "account-execute" && eq(tx.to, p.account)) return [];
     if (inList(tx.to, p.allowedContracts) || inList(tx.to, p.blockedContracts)) return [];
     // An approval's target is the token itself; what matters is the spender (see approval-spender).
     if (tx.approval) return [];
@@ -168,6 +175,19 @@ export const RULES: Record<string, Rule> = {
         ]
       : [],
 
+  "batch-too-deep": (tx) =>
+    tx.batchTooDeep
+      ? [
+          finding(
+            "batch-too-deep",
+            "high",
+            "review",
+            "Batch nested too deep",
+            `This batch nests more multicalls than AgentGuard unpacks, so its inner calls can't be verified.`,
+          ),
+        ]
+      : [],
+
   "recipient-redirect": (tx, p) => {
     if (!p.enforceSelfRecipient || !tx.from || !tx.recipient) return [];
     if (tx.category !== "swap") return [];
@@ -199,11 +219,38 @@ export function decide(findings: Finding[]): Decision {
   return "APPROVE";
 }
 
+/**
+ * Rules about the transaction envelope (target, chain, native value). Calls inside
+ * a batch share the envelope, so these only run once, on the outer transaction.
+ */
+const ENVELOPE_RULES = new Set(["chain-mismatch", "blocked-contract", "unknown-contract", "max-transaction", "max-daily-spend"]);
+/** Value limits apply once, to the total the whole transaction moves. */
+const VALUE_RULES = new Set(["max-transaction", "max-daily-spend"]);
+
+/** Run every rule against the transaction and, recursively, every call inside a batch. */
+function runRules(tx: DecodedTransaction, policy: Policy, ctx: Required<EvaluationContext>, path: string): Finding[] {
+  const out: Finding[] = [];
+  for (const [id, rule] of Object.entries(RULES)) {
+    if (path && tx.selfCall && ENVELOPE_RULES.has(id)) continue;
+    if (path && VALUE_RULES.has(id)) continue;
+    for (const f of rule(tx, policy, ctx)) {
+      out.push(path ? { ...f, detail: `In call #${path}: ${f.detail}` } : f);
+    }
+  }
+  tx.calls?.forEach((call, i) => {
+    out.push(...runRules(call, policy, ctx, path ? `${path}.${i + 1}` : `${i + 1}`));
+  });
+  return out;
+}
+
 /** Run the deterministic policy engine. Synchronous, no network, no AI. */
 export function evaluate(input: ProposedTransaction, policy: Policy, ctx: EvaluationContext = {}): Verdict {
-  const tx = decodeTransaction(input);
+  const decoded = decodeTransaction(input);
+  // ETH can leave through calls a smart account makes, not just through msg.value.
+  const total = flattenCalls(decoded).reduce((sum, c) => sum + c.value, 0n);
+  const tx: DecodedTransaction = total === decoded.value ? decoded : { ...decoded, value: total, ownValue: decoded.value };
   const spentToday = ctx.spentToday ?? 0n;
-  const findings = Object.values(RULES).flatMap((r) => r(tx, policy, { spentToday }));
+  const findings = runRules(tx, policy, { spentToday }, "");
   return {
     decision: decide(findings),
     riskScore: riskScore(findings),

@@ -1,5 +1,5 @@
 import { fmtEth, fmtTokenAmount } from "./amount.js";
-import { short } from "./engine.js";
+import { flattenCalls, short } from "./engine.js";
 import { labelFor, type Policy } from "./policy.js";
 import type { AiAnalysis, DecodedTransaction, Verdict } from "./types.js";
 
@@ -36,8 +36,17 @@ export function describe(tx: DecodedTransaction, policy: Policy): string {
       return tx.functionName === "deposit" ? `Wrap ${fmtEth(tx.value)} on ${who(tx.to)}.` : `Unwrap tokens on ${who(tx.to)}.`;
     case "nft":
       return `Transfer NFT #${String(tx.args.tokenId)} from collection ${who(tx.to)} to ${who(tx.recipient)}.`;
-    case "multicall":
-      return `Batch of ${(tx.args.data as unknown[]).length} calls on ${who(tx.to)}. Inner calls are not inspected yet.`;
+    case "account-execute": {
+      if (tx.batchTooDeep) return `Smart account ${who(tx.to)} executes a batch nested too deep to unpack.`;
+      const parts = (tx.calls ?? []).map((c) => `${c.functionName ?? (c.category === "native-transfer" ? "send" : c.selector)} on ${who(c.to)}${c.value > 0n ? ` (${fmtEth(c.value)})` : ""}`);
+      return `Smart account ${who(tx.to)} executes ${parts.length} call${parts.length === 1 ? "" : "s"}: ${parts.join("; ")}.`;
+    }
+    case "multicall": {
+      const n = (tx.args.data as unknown[]).length;
+      if (tx.batchTooDeep) return `Batch of ${n} calls on ${who(tx.to)}, nested too deep to unpack.`;
+      const names = (tx.calls ?? []).map((c) => c.functionName ?? c.selector ?? "?").join(", ");
+      return `Batch of ${n} call${n === 1 ? "" : "s"} on ${who(tx.to)}${tx.value > 0n ? ` using ${fmtEth(tx.value)}` : ""}: ${names}.`;
+    }
     default:
       return `Call unknown function ${tx.selector} on ${who(tx.to)}${tx.value > 0n ? ` with ${fmtEth(tx.value)}` : ""}.`;
   }
@@ -54,11 +63,14 @@ const INTENT_HINTS: Record<string, string[]> = {
 
 export function offlineAnalysis(v: Verdict, policy: Policy): AiAnalysis {
   const tx = v.tx;
+  const all = flattenCalls(tx);
   const risks: string[] = [];
-  if (tx.approval?.unlimited)
+  if (tx.calls && tx.calls.length > 1 && tx.calls.some((c) => c.approval || c.category === "unknown" || c.calls))
+    risks.push("Sensitive calls are bundled inside a batch, where a quick glance at the outer call won't reveal them.");
+  if (all.some((c) => c.approval?.unlimited))
     risks.push("Unlimited approvals are the #1 way agent wallets get drained — the spender can pull funds at any time, forever.");
-  if (tx.category === "unknown") risks.push("The agent is calling a function AgentGuard cannot decode; its effect is unknown.");
-  if (tx.recipient && tx.from && tx.recipient.toLowerCase() !== tx.from.toLowerCase() && tx.category === "swap")
+  if (all.some((c) => c.category === "unknown")) risks.push("The agent is calling a function AgentGuard cannot decode; its effect is unknown.");
+  if (all.some((c) => c.category === "swap" && c.recipient && c.from && c.recipient.toLowerCase() !== c.from.toLowerCase()))
     risks.push("Swap output is sent to a third-party address — a classic prompt-injection exfiltration pattern.");
   if (v.findings.some((f) => f.rule === "unknown-contract"))
     risks.push("First-time interaction with an unverified contract. Agents are easily steered to malicious contracts via injected instructions.");
@@ -68,8 +80,10 @@ export function offlineAnalysis(v: Verdict, policy: Policy): AiAnalysis {
   let intentMatch: AiAnalysis["intentMatch"] = "not-provided";
   if (v.intent) {
     const text = v.intent.toLowerCase();
-    const hints = INTENT_HINTS[tx.category];
-    if (!hints) intentMatch = "unclear";
+    // For batches, the intent should describe at least one of the actions inside.
+    const actions = tx.calls ? flattenCalls(tx).filter((c) => !c.calls).map((c) => c.category) : [tx.category];
+    const hints = actions.flatMap((c) => INTENT_HINTS[c] ?? []);
+    if (!hints.length) intentMatch = "unclear";
     else intentMatch = hints.some((h) => text.includes(h)) ? "match" : "mismatch";
     // A stated swap that silently grants an approval is a mismatch worth surfacing.
     if (intentMatch === "mismatch")

@@ -95,6 +95,30 @@ export function renderVerdict(v: Verdict, policy: Policy, opts: { title?: string
     out.push(kv("Allowance", a.unlimited ? pc.red(pc.bold(a.allAssets ? "ALL ASSETS" : "UNLIMITED (2^256-1)")) : a.amount.toLocaleString("en-US")));
   }
   if (tx.recipient && tx.category !== "native-transfer") out.push(kv("Recipient", short(tx.recipient)));
+  if (tx.calls?.length) {
+    // Worst effect per call id; a parent batch inherits its children's flags.
+    const tagged = v.findings.map((f) => ({ id: /^In call #([\d.]+):/.exec(f.detail)?.[1], effect: f.effect })).filter((t) => t.id);
+    const markFor = (id: string) => {
+      const hits = tagged.filter((t) => t.id === id || t.id!.startsWith(id + "."));
+      if (hits.some((t) => t.effect === "reject")) return pc.red("✖");
+      if (hits.some((t) => t.effect === "review")) return pc.yellow("!");
+      return pc.green("✔");
+    };
+    const lines: string[] = [];
+    const walk = (calls: typeof tx.calls, prefix: string, indent: string) =>
+      calls!.forEach((c, i) => {
+        const id = prefix ? `${prefix}.${i + 1}` : `${i + 1}`;
+        const name = c.functionName ?? `${c.selector ?? "?"} (unknown)`;
+        const where = c.selfCall ? "" : pc.dim(` @ ${labelFor(policy, c.to) ?? short(c.to)}`);
+        const extra = c.approval?.unlimited ? pc.red(" UNLIMITED") : c.recipient && c.category === "swap" ? pc.dim(` → ${short(c.recipient)}`) : "";
+        const mark = markFor(id);
+        lines.push(`${indent}${mark} ${pc.dim(`#${id}`)} ${pc.magenta(name)}${where}${extra}`);
+        if (c.calls) walk(c.calls, id, indent + "  ");
+      });
+    walk(tx.calls, "", "");
+    out.push(kv("Batch", `${tx.calls.length} call${tx.calls.length === 1 ? "" : "s"}`));
+    for (const l of lines) out.push("  " + " ".repeat(16) + l);
+  }
 
   if (tx.value > 0n && (v.limits.maxTransaction !== undefined || v.limits.maxDailySpend !== undefined)) {
     out.push("");

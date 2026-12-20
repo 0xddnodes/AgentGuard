@@ -42,6 +42,11 @@ const KNOWN: { sig: string; category: TxCategory }[] = [
   },
   // Batching
   { sig: "function multicall(bytes[] data)", category: "multicall" },
+  { sig: "function multicall(uint256 deadline, bytes[] data)", category: "multicall" },
+  // ERC-4337 smart accounts (SimpleAccount-style): the account calls other contracts
+  { sig: "function execute(address dest, uint256 value, bytes func)", category: "account-execute" },
+  { sig: "function executeBatch(address[] dest, uint256[] value, bytes[] func)", category: "account-execute" },
+  { sig: "function executeBatch(address[] dest, bytes[] func)", category: "account-execute" },
 ];
 
 const ENTRIES = KNOWN.map((k) => {
@@ -68,6 +73,11 @@ export function knownSignatures(): string[] {
   return KNOWN.map((k) => k.sig.replace(/^function\s+/, ""));
 }
 
+/** Batches nested deeper than this are not unpacked; the engine fails closed on them. */
+export const MAX_BATCH_DEPTH = 3;
+
+type CallBase = Pick<DecodedTransaction, "to" | "from" | "value" | "chainId">;
+
 export function decodeTransaction(tx: ProposedTransaction): DecodedTransaction {
   if (!tx || typeof tx !== "object") throw new Error("Transaction must be a JSON object.");
   if (!tx.to) throw new Error('Transaction is missing "to". (Contract deployments are not supported yet.)');
@@ -77,14 +87,27 @@ export function decodeTransaction(tx: ProposedTransaction): DecodedTransaction {
   const value = parseTxValue(tx.value);
   const data = (tx.data ?? "0x") as Hex;
 
-  const base = { to, from, value, chainId: tx.chainId, args: {} as Record<string, unknown> };
+  if (data !== "0x" && data.length > 2 && (!/^0x[0-9a-fA-F]*$/.test(data) || data.length < 10)) {
+    throw new Error("Transaction data must be 0x-prefixed hex with at least a 4-byte selector.");
+  }
+
+  return decodeCall({ to, from, value, chainId: tx.chainId }, data, 0);
+}
+
+/**
+ * Decode one call. Batches (multicall) are unpacked recursively: each inner
+ * call runs against the same contract, from the same wallet, with no value of its own.
+ */
+function decodeCall(callBase: CallBase, data: Hex, depth: number): DecodedTransaction {
+  const base = { ...callBase, args: {} as Record<string, unknown>, depth };
+  const to = callBase.to;
 
   if (data === "0x" || data.length <= 2) {
     return { ...base, category: "native-transfer", recipient: to, decoded: true };
   }
 
   if (!/^0x[0-9a-fA-F]*$/.test(data) || data.length < 10) {
-    throw new Error("Transaction data must be 0x-prefixed hex with at least a 4-byte selector.");
+    return { ...base, category: "unknown", decoded: false };
   }
 
   const selector = data.slice(0, 10).toLowerCase() as Hex;
@@ -168,6 +191,36 @@ export function decodeTransaction(tx: ProposedTransaction): DecodedTransaction {
     case "safeTransferFrom":
       out.recipient = args.to as Address;
       break;
+    case "multicall": {
+      const inner = args.data as Hex[];
+      if (depth + 1 > MAX_BATCH_DEPTH) {
+        out.batchTooDeep = true;
+      } else {
+        out.calls = inner.map((d) => ({
+          ...decodeCall({ to, from: callBase.from, value: 0n, chainId: callBase.chainId }, d, depth + 1),
+          selfCall: true,
+        }));
+      }
+      break;
+    }
+    case "execute":
+    case "executeBatch": {
+      // The smart account (this tx's target) becomes the sender of every inner call.
+      const dests = (entry.name === "execute" ? [args.dest] : args.dest) as Address[];
+      const funcs = (entry.name === "execute" ? [args.func] : args.func) as Hex[];
+      const values = (entry.name === "execute" ? [args.value] : (args.value ?? dests.map(() => 0n))) as bigint[];
+      if (dests.length !== funcs.length || values.length !== dests.length) {
+        return { ...base, category: "unknown", selector, functionName: entry.name, decoded: false };
+      }
+      if (depth + 1 > MAX_BATCH_DEPTH) {
+        out.batchTooDeep = true;
+      } else {
+        out.calls = dests.map((d, i) =>
+          decodeCall({ to: getAddress(d), from: to, value: values[i]!, chainId: callBase.chainId }, funcs[i]!, depth + 1),
+        );
+      }
+      break;
+    }
     case "exactInputSingle": {
       const p = args.params as { recipient: Address };
       out.recipient = p.recipient;

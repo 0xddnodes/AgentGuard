@@ -32,6 +32,7 @@ export type TxCategory =
   | "wrap"
   | "nft"
   | "multicall"
+  | "account-execute"
   | "contract-deployment"
   | "unknown";
 
@@ -58,6 +59,16 @@ export interface DecodedTransaction {
   /** Where swap output / transferred tokens end up, when the calldata says so. */
   recipient?: Address;
   decoded: boolean;
+  /** Nesting level: 0 for the transaction itself, 1+ for calls inside a batch. */
+  depth?: number;
+  /** Inner calls of a multicall batch, decoded recursively. */
+  calls?: DecodedTransaction[];
+  /** Set when a batch is nested deeper than AgentGuard will unpack. */
+  batchTooDeep?: boolean;
+  /** Inner call of a multicall: runs on the same contract, inside the outer transaction's envelope. */
+  selfCall?: boolean;
+  /** Native value attached to this call alone; `value` on the root is the total moved by the whole tx. */
+  ownValue?: bigint;
 }
 
 export type Severity = "critical" | "high" | "medium" | "low" | "info";

@@ -1,6 +1,6 @@
 {
   "name": "agentguard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The security checkpoint between autonomous AI agents and the blockchain. Policy-enforced transaction authorization for onchain agents, built for Robinhood Chain.",
   "type": "module",
   "bin": {

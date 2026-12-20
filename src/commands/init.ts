@@ -44,6 +44,7 @@ network:
 wallet:
   max_transaction: ${a.maxTransaction}     # hard cap per transaction
   max_daily_spend: ${a.maxDailySpend}      # rolling cap per day
+  # account: "0xYourSmartAccount"   # ERC-4337 account: execute/executeBatch are checked call by call
 
 permissions:
   allowed_contracts:

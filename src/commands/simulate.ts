@@ -25,7 +25,7 @@ interface DryRun {
 
 async function dryRun(rpc: string, v: Verdict, data?: Hex): Promise<DryRun> {
   const client = createPublicClient({ transport: http(rpc) });
-  const req = { account: v.tx.from, to: v.tx.to, data, value: v.tx.value };
+  const req = { account: v.tx.from, to: v.tx.to, data, value: v.tx.ownValue ?? v.tx.value };
   try {
     await client.call(req);
     const gas = v.tx.from ? await client.estimateGas({ ...req, account: v.tx.from }) : undefined;

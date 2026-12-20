@@ -13,6 +13,7 @@ export function policyCommand(opts: { policy: string }): number {
   row("network", p.network.name + (p.network.chainId ? ` (${p.network.chainId})` : ""));
   row("max per transaction", p.maxTransaction !== undefined ? fmtEth(p.maxTransaction) : pc.yellow("unlimited"));
   row("max daily spend", p.maxDailySpend !== undefined ? fmtEth(p.maxDailySpend) : pc.yellow("unlimited"));
+  if (p.account) row("smart account", p.account);
   row("allowed contracts", String(p.allowedContracts.length));
   for (const c of p.allowedContracts) console.log(`  ${" ".repeat(28)}${pc.dim("•")} ${c.address}${c.label ? pc.dim(` ${c.label}`) : ""}`);
   row("blocked contracts", String(p.blockedContracts.length));

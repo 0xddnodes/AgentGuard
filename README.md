@@ -42,6 +42,7 @@ And they **will** make mistakes:
 | 🎣 **Malicious contract** | A prompt-injected web page tells the agent to "claim an airdrop" | ◆ `REVIEW` |
 | 🔀 **Redirected funds** | Swap calldata quietly sends the output to an attacker's address | ✖ `REJECT` |
 | 💸 **Overspending** | A bug or a bad loop sends 10x what you meant to spend | ✖ `REJECT` |
+| 📦 **Smuggled calls** | A harmless-looking batch hides an approval as its second call | ✖ `REJECT` |
 | 🕳️ **Opaque calls** | The agent calls a function nobody can decode | ◆ `REVIEW` |
 
 AgentGuard sits in front of the signer and gives every proposed transaction one of three verdicts: **APPROVE**, **REVIEW** (a human signs off) or **REJECT**.
@@ -170,8 +171,8 @@ flowchart LR
     H -->|signs off| C
 ```
 
-1. **Decode.** Raw calldata becomes a typed action using [viem](https://viem.sh): ERC-20 transfers and approvals, Permit2, `setApprovalForAll`, Uniswap V2/V3-style swaps, WETH wraps, multicall and more. Anything it can't decode is flagged as **opaque**.
-2. **Enforce.** Eleven deterministic rules check the action against your `agentguard.yaml`: spending caps, daily budgets, contract allowlists and blocklists, approval limits, recipient integrity, chain lock.
+1. **Decode.** Raw calldata becomes a typed action using [viem](https://viem.sh): ERC-20 transfers and approvals, Permit2, `setApprovalForAll`, Uniswap V2/V3-style swaps, WETH wraps and more. **Batches are unpacked**: `multicall` and ERC-4337 smart-account `execute`/`executeBatch` calls are decoded recursively, so nothing hides inside a bundle. Anything it can't decode is flagged as **opaque**.
+2. **Enforce.** Twelve deterministic rules check every call against your `agentguard.yaml`: spending caps, daily budgets, contract allowlists and blocklists, approval limits, recipient integrity, chain lock.
 3. **Explain.** An LLM (or the offline engine) turns the action into plain English, lists concrete risks, and checks whether the calldata matches what the agent *said* it was doing.
 4. **Decide.** `REJECT` beats `REVIEW` beats `APPROVE`. The result is a human-readable report, a JSON verdict, and an exit code your agent can branch on.
 
@@ -239,6 +240,7 @@ network:
 wallet:
   max_transaction: 0.05 ETH           # hard cap per transaction
   max_daily_spend: 0.2 ETH            # cumulative cap per day
+  # account: "0xYourSmartAccount"     # ERC-4337 account: batches are checked call by call
 
 permissions:
   allowed_contracts:
@@ -262,7 +264,7 @@ ai:
 ```
 
 <details>
-<summary><b>Rules: 11 deterministic + AI escalation</b></summary>
+<summary><b>Rules: 12 deterministic + AI escalation</b></summary>
 
 | Rule | Triggers when | Effect |
 |---|---|---|
@@ -276,6 +278,7 @@ ai:
 | `approval-spender` | spender not allowlisted | REVIEW / REJECT |
 | `blocked-function` | function name in `blocked_functions` | REJECT |
 | `opaque-calldata` | selector can't be decoded | REVIEW |
+| `batch-too-deep` | batches nested deeper than 3 levels | REVIEW |
 | `recipient-redirect` | swap output ≠ agent wallet | REJECT |
 | `ai-escalation` | LLM flags an intent mismatch or risk the rules missed | REVIEW |
 
@@ -330,8 +333,10 @@ AgentGuard ships in public. ✅ = live in this repo.
 
 ### Phase 1: AgentGuard CLI `← we are here`
 
-- [x] Transaction decoding with viem (ERC-20, Permit2, NFT approvals, V2/V3 swaps, WETH, multicall)
-- [x] YAML policy engine with 11 deterministic rules
+- [x] Transaction decoding with viem (ERC-20, Permit2, NFT approvals, V2/V3 swaps, WETH)
+- [x] Batch inspection: `multicall` and ERC-4337 `execute`/`executeBatch`, decoded recursively
+- [x] Spending limits count ETH sent by every call inside a batch
+- [x] YAML policy engine with 12 deterministic rules
 - [x] Per-transaction and daily spending limits
 - [x] Contract allowlists and blocklists with human-readable labels
 - [x] Unlimited-approval and `setApprovalForAll` detection
@@ -343,7 +348,7 @@ AgentGuard ships in public. ✅ = live in this repo.
 - [x] Stateful multi-transaction simulation
 - [x] Onchain dry-run via `eth_call` (`--rpc`)
 - [x] JSON output and exit codes for agent and CI integration
-- [ ] Recursive multicall and ERC-4337 `UserOperation` decoding
+- [ ] Full ERC-4337 `UserOperation` / `handleOps` decoding
 - [ ] Token-denominated limits (e.g. `max_daily_spend: 500 USDC`) with price feeds
 - [ ] Persistent spend ledger across runs
 - [ ] Contract verification and reputation lookups
