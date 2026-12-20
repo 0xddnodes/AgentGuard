@@ -60,6 +60,8 @@ npm install
 npm run demo
 ```
 
+<p align="center"><img src="docs/demo.gif" alt="AgentGuard demo" width="820"></p>
+
 The demo plays a portfolio agent proposing five transactions against a real policy. Here's one:
 
 ```

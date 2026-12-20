@@ -39,6 +39,7 @@ export async function demoCommand(opts: { fast?: boolean; offline?: boolean }): 
     await sleep(pause);
     spin.stop(`${pc.dim(`[${i + 1}/${SCENARIOS.length}]`)} ${s.title} → ${decisionColor(v.decision)(pc.bold(v.decision))}`);
     if (v.decision === "APPROVE") spent += v.tx.value;
+    console.log("");
     console.log(renderVerdict(v, policy));
     results.push({ title: s.title, decision: v.decision });
     await sleep(pause);

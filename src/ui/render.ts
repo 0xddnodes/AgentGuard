@@ -34,10 +34,10 @@ const footer = () => pc.dim("╰" + "─".repeat(W - 2) + "╯");
 const section = (t: string) => "  " + pc.bold(pc.dim(t.toUpperCase()));
 const kv = (k: string, v: string) => "  " + pc.dim(pad(k, 16)) + v;
 
-function bar(ratio: number, width = 18): string {
+function bar(ratio: number, width = 18, colorFor?: (r: number) => (s: string) => string): string {
   const r = Math.max(0, Math.min(1, ratio));
   const filled = Math.round(r * width);
-  const color = ratio > 1 ? pc.red : ratio > 0.8 ? pc.yellow : pc.green;
+  const color = colorFor ? colorFor(ratio) : ratio > 1 ? pc.red : ratio > 0.8 ? pc.yellow : pc.green;
   return color("█".repeat(filled)) + pc.dim("░".repeat(width - filled));
 }
 
@@ -56,7 +56,7 @@ function wrap(text: string, width: number, indent: string): string[] {
 }
 
 const sevColor: Record<Finding["severity"], (s: string) => string> = {
-  critical: (s) => pc.bgRed(pc.white(pc.bold(s))),
+  critical: (s) => pc.red(pc.bold(s.toUpperCase())),
   high: pc.red,
   medium: pc.yellow,
   low: pc.cyan,
@@ -144,14 +144,15 @@ export function renderVerdict(v: Verdict, policy: Policy, opts: { title?: string
     out.push(section("Policy violations"));
     for (const f of v.findings) {
       const tag = f.effect === "reject" ? pc.red("[✖]") : f.effect === "review" ? pc.yellow("[!]") : pc.dim("[i]");
-      out.push(`  ${tag} ${pc.bold(f.title)} ${sevColor[f.severity](` ${f.severity} `)}${f.source === "ai" ? pc.magenta(" ai") : ""}`);
+      out.push(`  ${tag} ${pc.bold(f.title)} ${sevColor[f.severity](`· ${f.severity}`)}${f.source === "ai" ? pc.magenta(" ai") : ""}`);
       out.push("      " + pc.dim(wrap(f.detail, W - 8, "      ").join("\n")));
     }
   }
 
   out.push("");
-  const rc = v.riskScore >= 60 ? pc.red : v.riskScore >= 25 ? pc.yellow : pc.green;
-  out.push("  " + pad(pc.dim("Risk score"), 18) + bar(v.riskScore / 100, 24) + " " + rc(pc.bold(`${v.riskScore}/100`)));
+  const riskColor = (r: number) => (r >= 0.6 ? pc.red : r >= 0.25 ? pc.yellow : pc.green);
+  const rc = riskColor(v.riskScore / 100);
+  out.push("  " + pad(pc.dim("Risk score"), 18) + bar(v.riskScore / 100, 24, riskColor) + " " + rc(pc.bold(`${v.riskScore}/100`)));
   out.push("");
   out.push(decisionBox(v.decision));
   out.push("");

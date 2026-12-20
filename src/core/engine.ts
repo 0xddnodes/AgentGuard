@@ -186,8 +186,11 @@ export const RULES: Record<string, Rule> = {
 
 const SEVERITY_WEIGHT: Record<Severity, number> = { critical: 45, high: 30, medium: 15, low: 5, info: 0 };
 
+/** Severity-weighted score, floored by the decision so a REJECT never reads as "low risk". */
 export function riskScore(findings: Finding[]): number {
-  return Math.min(100, findings.reduce((s, f) => s + SEVERITY_WEIGHT[f.severity], 0));
+  const raw = Math.min(100, findings.reduce((s, f) => s + SEVERITY_WEIGHT[f.severity], 0));
+  const floor = { REJECT: 70, REVIEW: 35, APPROVE: 0 }[decide(findings)];
+  return Math.max(raw, floor);
 }
 
 export function decide(findings: Finding[]): Decision {
