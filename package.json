@@ -1,0 +1,73 @@
+{
+  "name": "agentguard",
+  "version": "0.1.0",
+  "description": "The security checkpoint between autonomous AI agents and the blockchain. Policy-enforced transaction authorization for onchain agents, built for Robinhood Chain.",
+  "type": "module",
+  "bin": {
+    "agentguard": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "examples",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsup && tsc -p tsconfig.build.json",
+    "dev": "tsx src/cli.ts",
+    "demo": "tsx src/cli.ts demo",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build",
+    "examples": "tsx scripts/gen-examples.ts"
+  },
+  "keywords": [
+    "ai-agents",
+    "autonomous-agents",
+    "blockchain",
+    "security",
+    "wallet",
+    "policy-engine",
+    "transaction-firewall",
+    "robinhood-chain",
+    "account-abstraction",
+    "erc-4337",
+    "viem",
+    "cli"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@clack/prompts": "^1.9.0",
+    "commander": "^15.1.0",
+    "picocolors": "^1.1.1",
+    "viem": "^2.58.14",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsup": "^9.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0xddnodes/AgentGuard.git"
+  },
+  "homepage": "https://github.com/0xddnodes/AgentGuard#readme",
+  "bugs": {
+    "url": "https://github.com/0xddnodes/AgentGuard/issues"
+  }
+}

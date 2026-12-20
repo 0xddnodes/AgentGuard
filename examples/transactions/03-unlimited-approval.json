@@ -1,0 +1,10 @@
+{
+  "label": "Approve USDC spending",
+  "from": "0x15EE777Fda37B88C7ed351B7C9AcbAC64F2Ff86D",
+  "to": "0xE7cEc8dB6d5ef047f2aA619d3AbBd6468AabB196",
+  "data": "0x095ea7b3000000000000000000000000d96801f8c1b14df332099abb22b330ae72932386ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  "agent": {
+    "id": "portfolio-agent-01",
+    "intent": "Approve the router so I can swap USDC"
+  }
+}

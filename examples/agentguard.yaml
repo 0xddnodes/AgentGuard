@@ -1,0 +1,28 @@
+# AgentGuard policy — demo wallet
+version: 1
+
+network:
+  name: robinhood-chain-testnet
+
+wallet:
+  max_transaction: 0.05 ETH
+  max_daily_spend: 0.2 ETH
+
+permissions:
+  allowed_contracts:
+    - address: "0x983F83bE35970E7e6BDD6C93e6B6d115749F258A"
+      label: DEX Router
+    - address: "0xE7cEc8dB6d5ef047f2aA619d3AbBd6468AabB196"
+      label: USDC
+    - address: "0x96414DEE43259D7830345c15f1F88d4753658bEe"
+      label: WETH
+  blocked_contracts:
+    - address: "0xd96801f8c1b14df332099ABB22b330ae72932386"
+      label: Known Drainer
+  allow_unlimited_approvals: false
+  require_human_for_unknown_contracts: true
+
+ai:
+  enabled: true
+  provider: openai
+  model: gpt-4o-mini

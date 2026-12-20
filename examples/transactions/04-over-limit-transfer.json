@@ -1,0 +1,10 @@
+{
+  "label": "Send 0.15 ETH",
+  "from": "0x15EE777Fda37B88C7ed351B7C9AcbAC64F2Ff86D",
+  "to": "0x0b5d6b3f0c4e6d5bc9a2e1f8a3c7d4e5f6a7b8c9",
+  "value": "0.15 ETH",
+  "agent": {
+    "id": "portfolio-agent-01",
+    "intent": "Send 0.15 ETH to pay for a data subscription"
+  }
+}

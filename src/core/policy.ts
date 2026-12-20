@@ -1,0 +1,137 @@
+import { readFileSync, existsSync } from "node:fs";
+import { resolve } from "node:path";
+import YAML from "yaml";
+import { z } from "zod";
+import type { Address } from "viem";
+import { parsePolicyAmount } from "./amount.js";
+import { normalizeAddress } from "./decoder.js";
+
+export const DEFAULT_POLICY_FILE = "agentguard.yaml";
+
+const amount = z.union([z.string(), z.number()]);
+/** YAML turns an empty list with only comments into null — treat that as []. */
+const list = <T extends z.ZodTypeAny>(t: T) => z.preprocess((v) => (v === null ? undefined : v), z.array(t).default([]));
+const contractEntry = z.union([
+  z.string(),
+  z.object({ address: z.string(), label: z.string().optional() }),
+]);
+
+export const PolicySchema = z.object({
+  version: z.literal(1).default(1),
+  network: z
+    .object({
+      name: z.string().default("robinhood-chain-testnet"),
+      chain_id: z.number().int().positive().optional(),
+    })
+    .default({ name: "robinhood-chain-testnet" }),
+  wallet: z
+    .object({
+      max_transaction: amount.optional(),
+      max_daily_spend: amount.optional(),
+    })
+    .default({}),
+  permissions: z
+    .object({
+      allowed_contracts: list(contractEntry),
+      blocked_contracts: list(contractEntry),
+      allow_unlimited_approvals: z.boolean().default(false),
+      require_human_for_unknown_contracts: z.boolean().default(true),
+      blocked_functions: list(z.string()),
+      allow_opaque_calldata: z.boolean().default(false),
+      enforce_self_recipient: z.boolean().default(true),
+    })
+    .default({
+      allowed_contracts: [],
+      blocked_contracts: [],
+      allow_unlimited_approvals: false,
+      require_human_for_unknown_contracts: true,
+      blocked_functions: [],
+      allow_opaque_calldata: false,
+      enforce_self_recipient: true,
+    }),
+  ai: z
+    .object({
+      enabled: z.boolean().default(true),
+      provider: z.enum(["openai", "offline"]).default("openai"),
+      model: z.string().optional(),
+      can_escalate: z.boolean().default(true),
+    })
+    .default({ enabled: true, provider: "openai", can_escalate: true }),
+});
+
+export type PolicyFile = z.infer<typeof PolicySchema>;
+
+export interface ContractRef {
+  address: Address;
+  label?: string;
+}
+
+/** Policy with every amount and address normalised — what the engine consumes. */
+export interface Policy {
+  raw: PolicyFile;
+  network: { name: string; chainId?: number };
+  maxTransaction?: bigint;
+  maxDailySpend?: bigint;
+  allowedContracts: ContractRef[];
+  blockedContracts: ContractRef[];
+  allowUnlimitedApprovals: boolean;
+  requireHumanForUnknownContracts: boolean;
+  blockedFunctions: string[];
+  allowOpaqueCalldata: boolean;
+  enforceSelfRecipient: boolean;
+  ai: { enabled: boolean; provider: "openai" | "offline"; model?: string; canEscalate: boolean };
+}
+
+function refs(list: z.infer<typeof contractEntry>[], field: string): ContractRef[] {
+  return list.map((e) =>
+    typeof e === "string"
+      ? { address: normalizeAddress(e, field) }
+      : { address: normalizeAddress(e.address, field), label: e.label },
+  );
+}
+
+export function compilePolicy(input: unknown): Policy {
+  const parsed = PolicySchema.safeParse(input ?? {});
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `  • ${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
+    throw new Error(`Invalid policy:\n${issues}`);
+  }
+  const p = parsed.data;
+  return {
+    raw: p,
+    network: { name: p.network.name, chainId: p.network.chain_id },
+    maxTransaction: p.wallet.max_transaction !== undefined ? parsePolicyAmount(p.wallet.max_transaction) : undefined,
+    maxDailySpend: p.wallet.max_daily_spend !== undefined ? parsePolicyAmount(p.wallet.max_daily_spend) : undefined,
+    allowedContracts: refs(p.permissions.allowed_contracts, "allowed_contracts"),
+    blockedContracts: refs(p.permissions.blocked_contracts, "blocked_contracts"),
+    allowUnlimitedApprovals: p.permissions.allow_unlimited_approvals,
+    requireHumanForUnknownContracts: p.permissions.require_human_for_unknown_contracts,
+    blockedFunctions: p.permissions.blocked_functions,
+    allowOpaqueCalldata: p.permissions.allow_opaque_calldata,
+    enforceSelfRecipient: p.permissions.enforce_self_recipient,
+    ai: {
+      enabled: p.ai.enabled,
+      provider: p.ai.provider,
+      model: p.ai.model,
+      canEscalate: p.ai.can_escalate,
+    },
+  };
+}
+
+export function parsePolicyYaml(text: string): Policy {
+  return compilePolicy(YAML.parse(text));
+}
+
+export function loadPolicy(path = DEFAULT_POLICY_FILE): Policy {
+  const full = resolve(path);
+  if (!existsSync(full)) {
+    throw new Error(`No policy found at ${path}. Run \`agentguard init\` to create one.`);
+  }
+  return parsePolicyYaml(readFileSync(full, "utf8"));
+}
+
+export function labelFor(policy: Policy, address?: Address): string | undefined {
+  if (!address) return undefined;
+  const a = address.toLowerCase();
+  return [...policy.allowedContracts, ...policy.blockedContracts].find((c) => c.address.toLowerCase() === a)?.label;
+}

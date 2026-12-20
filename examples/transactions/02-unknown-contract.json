@@ -1,0 +1,11 @@
+{
+  "label": "Claim 'airdrop' from unverified vault",
+  "from": "0x15EE777Fda37B88C7ed351B7C9AcbAC64F2Ff86D",
+  "to": "0x65E1FaA451f7f6Ad8De1f2258Ccc73572f8968B7",
+  "value": "10000000000000000",
+  "data": "0xc1f5c72300000000000000000000000015ee777fda37b88c7ed351b7c9acbac64f2ff86dabababababababababababababababababababababababababababababababab",
+  "agent": {
+    "id": "portfolio-agent-01",
+    "intent": "Claim airdrop rewards I saw mentioned on a website"
+  }
+}
