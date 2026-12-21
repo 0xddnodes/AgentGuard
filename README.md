@@ -144,7 +144,13 @@ agentguard inspect tx.json
 agentguard simulate ./session/
 ```
 
-**4. Optional: turn on LLM-powered intent analysis.** Without a key, AgentGuard uses its built-in offline analyzer, so it works fully offline and in CI.
+**4. Put it in front of your agent** with the authorization server:
+
+```bash
+agentguard serve          # → http://127.0.0.1:8787
+```
+
+**5. Optional: turn on LLM-powered intent analysis.** Without a key, AgentGuard uses its built-in offline analyzer, so it works fully offline and in CI.
 
 ```bash
 export OPENAI_API_KEY=sk-...
@@ -185,6 +191,8 @@ flowchart LR
 | `agentguard init` | Interactive wizard that writes `agentguard.yaml`. `--yes` for safe defaults. |
 | `agentguard inspect <tx.json…>` | Full security report for one or more transactions. Reads stdin with `-`. |
 | `agentguard simulate <files/dir>` | Replays a sequence with **stateful daily spend**. `--rpc <url>` adds an onchain `eth_call` dry-run. |
+| `agentguard serve` | **Authorization API.** Agents in any language `POST` a transaction before signing. Spend persists across calls. |
+| `agentguard ledger` | Audit trail of every decision, plus rolling 24h spend per wallet. |
 | `agentguard policy` | Validates a policy and prints what it enforces. |
 | `agentguard demo` | Five-scenario walkthrough. No setup needed. |
 
@@ -212,6 +220,38 @@ demo      --fast                no pauses (CI / screenshots)
 ```
 
 </details>
+
+### 🔌 AgentGuard Server: one HTTP call before every signature
+
+```bash
+agentguard serve --policy agentguard.yaml
+```
+
+Your agent posts the transaction it wants to send. AgentGuard answers with a verdict, records it, and keeps the daily budget across every call, every process and every restart.
+
+```bash
+curl -s localhost:8787/v1/authorize -d @tx.json
+# → { "decision": "REJECT", "riskScore": 90, "findings": [...], "ledgerEntryId": "cfc17296-…" }
+```
+
+```python
+# Python agent: no SDK needed
+verdict = requests.post("http://127.0.0.1:8787/v1/authorize", json=tx).json()
+if verdict["decision"] != "APPROVE":
+    raise Blocked(verdict["findings"][0]["title"])
+```
+
+| Endpoint | |
+|---|---|
+| `POST /v1/authorize` | Evaluate and **record**. Approved value counts toward the daily cap. |
+| `POST /v1/inspect` | Dry run. Same verdict, nothing recorded. |
+| `GET /v1/spend?wallet=0x…` | Approved spend in the last 24h vs. the cap. |
+| `GET /v1/ledger?limit=50` | Audit trail of recent decisions. |
+| `GET /v1/policy` | What the loaded policy enforces. |
+
+**Safe by default.** It binds to `127.0.0.1` and refuses to listen on a network interface without a bearer token (`AGENTGUARD_TOKEN`). Authorizations are serialized, so parallel requests can't jointly overspend the cap.
+
+**The ledger** (`.agentguard/ledger.jsonl`) is an append-only record of every APPROVE / REVIEW / REJECT. The daily cap is a **rolling 24-hour window**, so there's no midnight reset to exploit. Smart-account spend is charged to the account, not the signing key. The CLI can use the same ledger: `agentguard inspect tx.json --ledger`.
 
 ### Exit codes: built to be wired into agents
 
@@ -311,12 +351,13 @@ This is the same shape a wallet library (viem, ethers, an ERC-4337 bundler) woul
 <summary><b>Use it as a library (SDK preview)</b></summary>
 
 ```ts
-import { guard, loadPolicy } from "agentguard";
+import { authorize, FileLedger, loadPolicy } from "agentguard";
 
 const policy = loadPolicy("agentguard.yaml");
+const ledger = new FileLedger();          // persistent spend + audit trail
 
 async function safeSend(tx) {
-  const verdict = await guard(tx, policy, { spentToday });
+  const { verdict } = await authorize(tx, policy, ledger);
   if (verdict.decision === "REJECT") throw new Error(verdict.findings[0].title);
   if (verdict.decision === "REVIEW") return requestHumanApproval(tx, verdict);
   return wallet.sendTransaction(tx);
@@ -348,9 +389,11 @@ AgentGuard ships in public. ✅ = live in this repo.
 - [x] Stateful multi-transaction simulation
 - [x] Onchain dry-run via `eth_call` (`--rpc`)
 - [x] JSON output and exit codes for agent and CI integration
+- [x] Persistent spend ledger: rolling 24h window, append-only audit trail
+- [x] `agentguard serve`: local authorization API for agents in any language
+- [x] Race-safe authorizations (parallel requests can't overspend)
 - [ ] Full ERC-4337 `UserOperation` / `handleOps` decoding
 - [ ] Token-denominated limits (e.g. `max_daily_spend: 500 USDC`) with price feeds
-- [ ] Persistent spend ledger across runs
 - [ ] Contract verification and reputation lookups
 - [ ] Anthropic, local and open-weight model providers
 - [ ] `npx agentguard` on npm
@@ -407,8 +450,10 @@ src/
 │   ├── engine.ts       # deterministic policy rules + decision
 │   ├── analyzer.ts     # AI / offline intent analysis
 │   ├── policy.ts       # YAML schema (zod) + loader
-│   └── amount.ts       # ETH / wei parsing
-├── commands/           # init · inspect · simulate · policy · demo
+│   ├── amount.ts       # ETH / wei parsing
+│   └── ledger.ts       # persistent spend ledger + authorize()
+├── server.ts           # HTTP authorization API (agentguard serve)
+├── commands/           # init · inspect · simulate · serve · ledger · policy · demo
 ├── ui/render.ts        # terminal reports
 └── demo/scenarios.ts   # the five demo transactions
 examples/               # sample policy + transactions

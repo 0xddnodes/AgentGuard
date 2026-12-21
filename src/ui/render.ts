@@ -184,21 +184,27 @@ export function renderVerdict(v: Verdict, policy: Policy, opts: { title?: string
   return out.join("\n");
 }
 
-export function toJson(v: Verdict): string {
-  return JSON.stringify(
-    {
-      decision: v.decision,
-      riskScore: v.riskScore,
-      label: v.label,
-      intent: v.intent,
-      tx: v.tx,
-      limits: v.limits,
-      findings: v.findings,
-      analysis: v.analysis,
-    },
-    (_k, val) => (typeof val === "bigint" ? val.toString() : val),
-    2,
+/** Plain-JSON view of a verdict (bigints as decimal strings). */
+export function verdictToObject(v: Verdict): Record<string, unknown> {
+  return JSON.parse(
+    JSON.stringify(
+      {
+        decision: v.decision,
+        riskScore: v.riskScore,
+        label: v.label,
+        intent: v.intent,
+        tx: v.tx,
+        limits: v.limits,
+        findings: v.findings,
+        analysis: v.analysis,
+      },
+      (_k, val) => (typeof val === "bigint" ? val.toString() : val),
+    ),
   );
+}
+
+export function toJson(v: Verdict): string {
+  return JSON.stringify(verdictToObject(v), null, 2);
 }
 
 export const EXIT_CODES: Record<Decision, number> = { APPROVE: 0, REVIEW: 2, REJECT: 3 };

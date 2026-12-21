@@ -16,6 +16,17 @@ export { decodeTransaction, knownSignatures } from "./core/decoder.js";
 export { analyze, offlineAnalysis, describe } from "./core/analyzer.js";
 export { compilePolicy, loadPolicy, parsePolicyYaml, PolicySchema, type Policy } from "./core/policy.js";
 export { parsePolicyAmount, parseTxValue, fmtEth } from "./core/amount.js";
+export {
+  authorize,
+  FileLedger,
+  MemoryLedger,
+  spendingWallet,
+  DEFAULT_LEDGER_FILE,
+  SPEND_WINDOW_MS,
+  type LedgerEntry,
+  type AuthorizeOptions,
+} from "./core/ledger.js";
+export { createAgentGuardServer, policySummary, type ServerOptions } from "./server.js";
 export { VERSION } from "./version.js";
 
 /** Evaluate a proposed transaction: deterministic policy first, then AI analysis (which can only escalate). */
