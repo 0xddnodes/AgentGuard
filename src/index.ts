@@ -20,12 +20,23 @@ export {
   authorize,
   FileLedger,
   MemoryLedger,
+  spendContext,
   spendingWallet,
   DEFAULT_LEDGER_FILE,
   SPEND_WINDOW_MS,
   type LedgerEntry,
   type AuthorizeOptions,
 } from "./core/ledger.js";
+export {
+  ApprovalQueue,
+  ApprovalError,
+  txDigest,
+  DEFAULT_APPROVAL_TTL_MS,
+  type Approval,
+  type ApprovalStatus,
+  type ApprovalQueueOptions,
+} from "./core/approvals.js";
+export { fmtToken, parseTokenAmount, tokenOutflows, type TokenLimit } from "./core/tokens.js";
 export { createAgentGuardServer, policySummary, type ServerOptions } from "./server.js";
 export { VERSION } from "./version.js";
 

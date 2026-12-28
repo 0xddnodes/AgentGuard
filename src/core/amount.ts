@@ -18,7 +18,13 @@ export function parsePolicyAmount(input: string | number): bigint {
  */
 export function parseTxValue(input: string | number | undefined): bigint {
   if (input === undefined || input === null || input === "") return 0n;
-  if (typeof input === "number") return BigInt(Math.trunc(input));
+  if (typeof input === "number") {
+    // JSON numbers are wei. A fraction means someone meant ETH; a negative would hand budget back.
+    if (!Number.isSafeInteger(input) || input < 0)
+      throw new Error(`Invalid transaction value ${input}. Numbers must be whole, non-negative wei; use a string for large or ETH amounts.`);
+    return BigInt(input);
+  }
+  if (typeof input !== "string") throw new Error("Transaction value must be a string or a number.");
   const s = input.trim();
   if (/^0x[0-9a-f]+$/i.test(s)) return BigInt(s);
   if (/^[0-9]+$/.test(s)) return BigInt(s);

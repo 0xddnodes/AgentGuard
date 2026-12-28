@@ -1,0 +1,10 @@
+{
+  "label": "Pay data provider",
+  "from": "0x15EE777Fda37B88C7ed351B7C9AcbAC64F2Ff86D",
+  "to": "0xE7cEc8dB6d5ef047f2aA619d3AbBd6468AabB196",
+  "data": "0xa9059cbb0000000000000000000000000b5d6b3f0c4e6d5bc9a2e1f8a3c7d4e5f6a7b8c90000000000000000000000000000000000000000000000000000000002625a00",
+  "agent": {
+    "id": "portfolio-agent-01",
+    "intent": "Send 40 USDC to the data provider for this month"
+  }
+}

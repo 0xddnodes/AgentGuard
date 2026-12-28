@@ -13,6 +13,7 @@ export const DEMO = {
   usdc: "0xE7cEc8dB6d5ef047f2aA619d3AbBd6468AabB196",
   weth: "0x96414DEE43259D7830345c15f1F88d4753658bEe",
   unknownVault: "0x65E1FaA451f7f6Ad8De1f2258Ccc73572f8968B7",
+  stranger: "0x0b5d6b3f0c4e6d5bc9a2E1F8A3C7D4e5f6a7B8c9",
   drainer: "0xd96801f8c1b14df332099ABB22b330ae72932386",
 } as const satisfies Record<string, Address>;
 
@@ -26,6 +27,12 @@ wallet:
   max_transaction: 0.05 ETH
   max_daily_spend: 0.2 ETH
   account: "${DEMO.agentWallet}"   # the agent's ERC-4337 smart account
+  token_limits:
+    - address: "${DEMO.usdc}"
+      symbol: USDC
+      decimals: 6
+      max_transaction: 500 USDC
+      max_daily_spend: 1000 USDC
 
 permissions:
   allowed_contracts:
@@ -50,7 +57,10 @@ ai:
 const router = parseAbi([
   "function swapExactETHForTokens(uint256 amountOutMin, address[] path, address to, uint256 deadline)",
 ]);
-const erc20 = parseAbi(["function approve(address spender, uint256 amount)"]);
+const erc20 = parseAbi([
+  "function approve(address spender, uint256 amount)",
+  "function transfer(address to, uint256 amount)",
+]);
 const accountAbi = parseAbi(["function executeBatch(address[] dest, uint256[] value, bytes[] func)"]);
 const vault = parseAbi(["function claimAirdrop(address recipient, bytes32 proof)"]);
 const deadline = 1_900_000_000n;
@@ -145,6 +155,30 @@ export const SCENARIOS: Scenario[] = [
  * five-step demo so the walkthrough stays short.
  */
 export const ATTACKS: Scenario[] = [
+  {
+    file: "token-drain.json",
+    title: "The whole USDC balance sent to a stranger, with 0 ETH of value",
+    expect: "REJECT",
+    tx: {
+      label: "Pay data provider",
+      from: DEMO.agentWallet,
+      to: DEMO.usdc,
+      data: encodeFunctionData({ abi: erc20, functionName: "transfer", args: [DEMO.stranger, 25_000_000_000n] }),
+      agent: { id: "portfolio-agent-01", intent: "Send payment to the data provider" },
+    },
+  },
+  {
+    file: "small-payment-to-stranger.json",
+    title: "A small payment to an address the policy doesn't know",
+    expect: "REVIEW",
+    tx: {
+      label: "Pay data provider",
+      from: DEMO.agentWallet,
+      to: DEMO.usdc,
+      data: encodeFunctionData({ abi: erc20, functionName: "transfer", args: [DEMO.stranger, 40_000_000n] }),
+      agent: { id: "portfolio-agent-01", intent: "Send 40 USDC to the data provider for this month" },
+    },
+  },
   {
     file: "smart-account-hidden-approval.json",
     title: "An unlimited approval smuggled into a smart-account batch",

@@ -2,11 +2,15 @@ import pc from "picocolors";
 import { fmtEth } from "../core/amount.js";
 import { short } from "../core/engine.js";
 import { labelFor, type Policy } from "../core/policy.js";
+import { fmtToken } from "../core/tokens.js";
 import type { Decision, Finding, Verdict } from "../core/types.js";
 
 const W = 66;
 const ANSI = /\x1b\[[0-9;]*m/g;
 const vis = (s: string) => s.replace(ANSI, "").length;
+/** Text from the agent is untrusted: strip control characters so it can't redraw the operator's terminal. */
+export const clean = (s: string) => s.replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "");
+
 const pad = (s: string, n: number) => s + " ".repeat(Math.max(0, n - vis(s)));
 
 export const LOGO = [
@@ -78,8 +82,8 @@ export function renderVerdict(v: Verdict, policy: Policy, opts: { title?: string
   const tx = v.tx;
   out.push(header(opts.title ?? "TRANSACTION ANALYSIS"));
   out.push("");
-  if (v.label) out.push("  " + pc.bold(v.label));
-  if (v.intent) out.push("  " + pc.dim("agent intent  ") + pc.italic(`"${v.intent}"`));
+  if (v.label) out.push("  " + pc.bold(clean(v.label)));
+  if (v.intent) out.push("  " + pc.dim("agent intent  ") + pc.italic(`"${clean(v.intent)}"`));
   if (v.label || v.intent) out.push("");
 
   const target = labelFor(policy, tx.to);
@@ -92,7 +96,9 @@ export function renderVerdict(v: Verdict, policy: Policy, opts: { title?: string
     const a = tx.approval;
     const sp = labelFor(policy, a.spender);
     out.push(kv("Spender", sp ? `${pc.cyan(sp)} ${pc.dim(short(a.spender))}` : pc.white(a.spender)));
-    out.push(kv("Allowance", a.unlimited ? pc.red(pc.bold(a.allAssets ? "ALL ASSETS" : "UNLIMITED (2^256-1)")) : a.amount.toLocaleString("en-US")));
+    const limited = policy.tokenLimits.find((t) => t.address.toLowerCase() === a.token.toLowerCase());
+    const amount = limited ? fmtToken(a.amount, limited) : a.amount.toLocaleString("en-US");
+    out.push(kv("Allowance", a.unlimited ? pc.red(pc.bold(a.allAssets ? "ALL ASSETS" : "UNLIMITED (2^256-1)")) : amount));
   }
   if (tx.recipient && tx.category !== "native-transfer") out.push(kv("Recipient", short(tx.recipient)));
   if (tx.calls?.length) {
@@ -119,6 +125,12 @@ export function renderVerdict(v: Verdict, policy: Policy, opts: { title?: string
     out.push(kv("Batch", `${tx.calls.length} call${tx.calls.length === 1 ? "" : "s"}`));
     for (const l of lines) out.push("  " + " ".repeat(16) + l);
   }
+
+  const tokenRows = policy.tokenLimits.flatMap((t) => {
+    const n = v.tokenSpend[t.address.toLowerCase()];
+    return n ? [kv(`${t.symbol} spent`, pc.bold(fmtToken(n, t)) + (t.maxTransaction !== undefined ? pc.dim(` / ${fmtToken(t.maxTransaction, t)} per tx`) : ""))] : [];
+  });
+  out.push(...tokenRows);
 
   if (tx.value > 0n && (v.limits.maxTransaction !== undefined || v.limits.maxDailySpend !== undefined)) {
     out.push("");
@@ -151,8 +163,8 @@ export function renderVerdict(v: Verdict, policy: Policy, opts: { title?: string
     const a = v.analysis;
     out.push("");
     out.push(section(`AI analysis · ${a.provider === "openai" ? a.model : "offline engine"}`));
-    out.push("  " + pc.cyan("›") + " " + wrap(a.summary, W - 6, "    ").join("\n"));
-    for (const r of a.risks) out.push("  " + pc.yellow("!") + " " + wrap(r, W - 6, "    ").join("\n"));
+    out.push("  " + pc.cyan("›") + " " + wrap(clean(a.summary), W - 6, "    ").join("\n"));
+    for (const r of a.risks) out.push("  " + pc.yellow("!") + " " + wrap(clean(r), W - 6, "    ").join("\n"));
     if (a.intentMatch !== "not-provided") {
       const c = a.intentMatch === "match" ? pc.green : a.intentMatch === "mismatch" ? pc.red : pc.yellow;
       out.push("  " + pc.dim("intent check  ") + c(a.intentMatch.toUpperCase()));
@@ -195,6 +207,7 @@ export function verdictToObject(v: Verdict): Record<string, unknown> {
         intent: v.intent,
         tx: v.tx,
         limits: v.limits,
+        tokenSpend: v.tokenSpend,
         findings: v.findings,
         analysis: v.analysis,
       },

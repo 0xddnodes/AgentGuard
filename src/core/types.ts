@@ -99,6 +99,8 @@ export interface AiAnalysis {
 export interface EvaluationContext {
   /** Native amount (wei) already spent today by this wallet. */
   spentToday?: bigint;
+  /** Token amounts already spent today, keyed by lowercase token address. */
+  tokensSpentToday?: Record<string, bigint>;
 }
 
 export interface Verdict {
@@ -112,6 +114,8 @@ export interface Verdict {
     spentToday: bigint;
     spentAfter: bigint;
   };
+  /** Tokens leaving the wallet, raw units, keyed by lowercase token address. */
+  tokenSpend: Record<string, bigint>;
   analysis?: AiAnalysis;
   label?: string;
   intent?: string;

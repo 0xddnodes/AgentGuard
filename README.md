@@ -43,6 +43,7 @@ And they **will** make mistakes:
 | 🔀 **Redirected funds** | Swap calldata quietly sends the output to an attacker's address | ✖ `REJECT` |
 | 💸 **Overspending** | A bug or a bad loop sends 10x what you meant to spend | ✖ `REJECT` |
 | 📦 **Smuggled calls** | A harmless-looking batch hides an approval as its second call | ✖ `REJECT` |
+| 🪙 **Token drain** | 25,000 USDC goes to a stranger in a transaction worth "0 ETH" | ✖ `REJECT` |
 | 🕳️ **Opaque calls** | The agent calls a function nobody can decode | ◆ `REVIEW` |
 
 AgentGuard sits in front of the signer and gives every proposed transaction one of three verdicts: **APPROVE**, **REVIEW** (a human signs off) or **REJECT**.
@@ -178,7 +179,7 @@ flowchart LR
 ```
 
 1. **Decode.** Raw calldata becomes a typed action using [viem](https://viem.sh): ERC-20 transfers and approvals, Permit2, `setApprovalForAll`, Uniswap V2/V3-style swaps, WETH wraps and more. **Batches are unpacked**: `multicall` and ERC-4337 smart-account `execute`/`executeBatch` calls are decoded recursively, so nothing hides inside a bundle. Anything it can't decode is flagged as **opaque**.
-2. **Enforce.** Twelve deterministic rules check every call against your `agentguard.yaml`: spending caps, daily budgets, contract allowlists and blocklists, approval limits, recipient integrity, chain lock.
+2. **Enforce.** Sixteen deterministic rules check every call against your `agentguard.yaml`: ETH and token spending caps, daily budgets, known recipients, contract allowlists and blocklists, approval limits, recipient integrity, chain lock.
 3. **Explain.** An LLM (or the offline engine) turns the action into plain English, lists concrete risks, and checks whether the calldata matches what the agent *said* it was doing.
 4. **Decide.** `REJECT` beats `REVIEW` beats `APPROVE`. The result is a human-readable report, a JSON verdict, and an exit code your agent can branch on.
 
@@ -192,6 +193,7 @@ flowchart LR
 | `agentguard inspect <tx.json…>` | Full security report for one or more transactions. Reads stdin with `-`. |
 | `agentguard simulate <files/dir>` | Replays a sequence with **stateful daily spend**. `--rpc <url>` adds an onchain `eth_call` dry-run. |
 | `agentguard serve` | **Authorization API.** Agents in any language `POST` a transaction before signing. Spend persists across calls. |
+| `agentguard approvals` | Transactions waiting for a human. Decide with `approve <id>` or `deny <id>`. |
 | `agentguard ledger` | Audit trail of every decision, plus rolling 24h spend per wallet. |
 | `agentguard policy` | Validates a policy and prints what it enforces. |
 | `agentguard demo` | Five-scenario walkthrough. No setup needed. |
@@ -214,6 +216,17 @@ simulate  -p, --policy <file>
 init      -y, --yes             write defaults without prompting
           -f, --force           overwrite an existing policy
           -o, --output <file>
+
+serve     --port, --host, --ledger <file>, --token <token>
+          --operator-token <t>  token for approving REVIEWs (generated if unset)
+          --approval-ttl <min>  how long a request waits (default: 15)
+          --notify <url>        POST JSON to a webhook when a human is needed
+          --no-approvals        REVIEW is final
+
+approvals | approve <id> | deny <id>
+          --url <url>           server (or AGENTGUARD_URL)
+          --token <token>       operator token (or AGENTGUARD_OPERATOR_TOKEN)
+          --note <text>         recorded in the ledger (approve, deny)
 
 demo      --fast                no pauses (CI / screenshots)
           --offline
@@ -248,10 +261,50 @@ if verdict["decision"] != "APPROVE":
 | `GET /v1/spend?wallet=0x…` | Approved spend in the last 24h vs. the cap. |
 | `GET /v1/ledger?limit=50` | Audit trail of recent decisions. |
 | `GET /v1/policy` | What the loaded policy enforces. |
+| `GET /v1/approvals/:id?wait=30` | Outcome of a REVIEW. Waits up to 60s for a human. |
+| `GET /v1/approvals` | *Operator only.* Requests, `?status=pending`. |
+| `POST /v1/approvals/:id/approve` · `/deny` | *Operator only.* Decide, with an optional `{"note"}`. |
 
-**Safe by default.** It binds to `127.0.0.1` and refuses to listen on a network interface without a bearer token (`AGENTGUARD_TOKEN`). Authorizations are serialized, so parallel requests can't jointly overspend the cap.
+**Safe by default.** It binds to `127.0.0.1` and refuses to listen on a network interface without a bearer token (`AGENTGUARD_TOKEN`). Requests from web pages are refused, so a site you visit can't talk to it. Authorizations are serialized, so parallel requests can't jointly overspend the cap.
 
 **The ledger** (`.agentguard/ledger.jsonl`) is an append-only record of every APPROVE / REVIEW / REJECT. The daily cap is a **rolling 24-hour window**, so there's no midnight reset to exploit. Smart-account spend is charged to the account, not the signing key. The CLI can use the same ledger: `agentguard inspect tx.json --ledger`.
+
+### 👤 Human approvals: REVIEW is a question, not a dead end
+
+When a verdict is `REVIEW`, the server queues the transaction and the agent gets an approval id. You decide from another terminal:
+
+```
+$ agentguard approvals
+
+  1 WAITING FOR A HUMAN
+
+  ◆ 19728f04  Transfer 40 USDC to 0x0b5d…B8c9.
+    to         0xE7cEc8dB6d5ef047f2aA619d3AbBd6468AabB196 transfer(…)
+    recipient  0x0b5d6b3f0c4e6d5bc9a2E1F8A3C7D4e5f6a7B8c9
+    value      0 ETH
+    agent says "Send 40 USDC to the data provider for this month"
+    why        Payment to unknown recipient. 0x0b5d…B8c9 is not on the allowlist.
+    risk       35/100  · expires in 15 min
+
+$ agentguard approve 19728f04 --note "known vendor"
+```
+
+```python
+# The agent waits for your answer
+if verdict["approval"]:
+    url = f"http://127.0.0.1:8787/v1/approvals/{verdict['approval']['id']}?wait=60"
+    while (answer := requests.get(url).json())["status"] == "pending":
+        pass
+    if answer["status"] != "approved":
+        raise Blocked(answer["status"])      # denied or expired
+```
+
+- **The agent can't approve itself.** Deciding needs a separate operator token, printed when the server starts. Keep it out of your agent's environment and out of any log or directory the agent can read.
+- **You can approve a REVIEW, never a REJECT.** Every hard limit is checked again when you approve, against what has been spent *by then*.
+- **One approval, one exact transaction.** It covers the transaction behind the `digest`, once. Sign what you submitted, unchanged.
+- **Silence is a no.** Requests expire after 15 minutes, and a server restart drops them.
+
+`--notify <url>` posts a JSON message to a webhook when a human is needed.
 
 ### Exit codes: built to be wired into agents
 
@@ -281,6 +334,13 @@ wallet:
   max_transaction: 0.05 ETH           # hard cap per transaction
   max_daily_spend: 0.2 ETH            # cumulative cap per day
   # account: "0xYourSmartAccount"     # ERC-4337 account: batches are checked call by call
+  # address: "0xYourAgentWallet"      # reject transactions from any other wallet
+  token_limits:                       # in the token's own units, no price feed
+    - address: "0xUSDC..."
+      symbol: USDC
+      decimals: 6
+      max_transaction: 500 USDC       # also caps approvals
+      max_daily_spend: 1000 USDC
 
 permissions:
   allowed_contracts:
@@ -290,6 +350,10 @@ permissions:
   blocked_contracts:
     - address: "0xKnownDrainer..."
       label: Known Drainer
+  allowed_recipients:                 # wallets the agent may pay without asking
+    - address: "0xDataProvider..."
+      label: Data provider
+  require_human_for_unknown_recipients: true  # false = pay anyone, within limits
   allow_unlimited_approvals: false
   require_human_for_unknown_contracts: true   # false = hard reject instead
   blocked_functions: [setApprovalForAll]
@@ -304,7 +368,7 @@ ai:
 ```
 
 <details>
-<summary><b>Rules: 12 deterministic + AI escalation</b></summary>
+<summary><b>Rules: 16 deterministic + AI escalation</b></summary>
 
 | Rule | Triggers when | Effect |
 |---|---|---|
@@ -320,6 +384,10 @@ ai:
 | `opaque-calldata` | selector can't be decoded | REVIEW |
 | `batch-too-deep` | batches nested deeper than 3 levels | REVIEW |
 | `recipient-redirect` | swap output ≠ agent wallet | REJECT |
+| `unknown-recipient` | ETH, token or NFT payment to an address that isn't allowlisted | REVIEW |
+| `token-limit` | tokens sent, sold or approved go over that token's limit | REJECT |
+| `missing-sender` | spends or swaps without a `from`, so budgets can't be checked | REVIEW |
+| `wrong-sender` | `from` isn't the wallet in `wallet.address` | REJECT |
 | `ai-escalation` | LLM flags an intent mismatch or risk the rules missed | REVIEW |
 
 </details>
@@ -377,7 +445,7 @@ AgentGuard ships in public. ✅ = live in this repo.
 - [x] Transaction decoding with viem (ERC-20, Permit2, NFT approvals, V2/V3 swaps, WETH)
 - [x] Batch inspection: `multicall` and ERC-4337 `execute`/`executeBatch`, decoded recursively
 - [x] Spending limits count ETH sent by every call inside a batch
-- [x] YAML policy engine with 12 deterministic rules
+- [x] YAML policy engine with 16 deterministic rules
 - [x] Per-transaction and daily spending limits
 - [x] Contract allowlists and blocklists with human-readable labels
 - [x] Unlimited-approval and `setApprovalForAll` detection
@@ -392,8 +460,11 @@ AgentGuard ships in public. ✅ = live in this repo.
 - [x] Persistent spend ledger: rolling 24h window, append-only audit trail
 - [x] `agentguard serve`: local authorization API for agents in any language
 - [x] Race-safe authorizations (parallel requests can't overspend)
+- [x] Human approvals: `REVIEW` waits for a person, with a separate operator token
+- [x] Token limits in the token's own units (`500 USDC` per transaction, `1000 USDC` a day)
+- [x] Known-recipient checks for ETH, token and NFT payments
 - [ ] Full ERC-4337 `UserOperation` / `handleOps` decoding
-- [ ] Token-denominated limits (e.g. `max_daily_spend: 500 USDC`) with price feeds
+- [ ] One budget across all tokens, using price feeds
 - [ ] Contract verification and reputation lookups
 - [ ] Anthropic, local and open-weight model providers
 - [ ] `npx agentguard` on npm
@@ -402,7 +473,7 @@ AgentGuard ships in public. ✅ = live in this repo.
 
 - [ ] `npm i @agentguard/sdk`: wrap any viem or ethers wallet in one line
 - [ ] Drop-in middleware for popular agent frameworks
-- [ ] Human-in-the-loop approvals via Telegram, Slack and push
+- [ ] Approve from Telegram, Slack and push
 - [ ] Policy-as-code test harness for agent developers
 
 ### Phase 3: AgentGuard Smart Wallet
@@ -450,10 +521,12 @@ src/
 │   ├── engine.ts       # deterministic policy rules + decision
 │   ├── analyzer.ts     # AI / offline intent analysis
 │   ├── policy.ts       # YAML schema (zod) + loader
+│   ├── tokens.ts       # token limits and outflows
+│   ├── approvals.ts    # human approval queue
 │   ├── amount.ts       # ETH / wei parsing
 │   └── ledger.ts       # persistent spend ledger + authorize()
 ├── server.ts           # HTTP authorization API (agentguard serve)
-├── commands/           # init · inspect · simulate · serve · ledger · policy · demo
+├── commands/           # init · inspect · simulate · serve · approvals · ledger · policy · demo
 ├── ui/render.ts        # terminal reports
 └── demo/scenarios.ts   # the five demo transactions
 examples/               # sample policy + transactions

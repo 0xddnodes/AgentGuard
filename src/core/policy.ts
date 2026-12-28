@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Address } from "viem";
 import { parsePolicyAmount } from "./amount.js";
 import { normalizeAddress } from "./decoder.js";
+import { parseTokenAmount, type TokenLimit } from "./tokens.js";
 
 export const DEFAULT_POLICY_FILE = "agentguard.yaml";
 
@@ -30,12 +31,27 @@ export const PolicySchema = z.object({
       max_daily_spend: amount.optional(),
       /** The agent's ERC-4337 smart account. execute()/executeBatch() on it are unpacked and checked call by call. */
       account: z.string().optional(),
+      /** The only wallet this agent may send from. Anything else is rejected. */
+      address: z.string().optional(),
+      /** Limits in a token's own units. Amounts look like "500 USDC". */
+      token_limits: list(
+        z.object({
+          address: z.string(),
+          symbol: z.string().min(1),
+          decimals: z.number().int().min(0).max(36),
+          max_transaction: amount.optional(),
+          max_daily_spend: amount.optional(),
+        }),
+      ),
     })
-    .default({}),
+    .default({ token_limits: [] }),
   permissions: z
     .object({
       allowed_contracts: list(contractEntry),
       blocked_contracts: list(contractEntry),
+      /** People and wallets the agent may pay. Contracts on the allowlist count too. */
+      allowed_recipients: list(contractEntry),
+      require_human_for_unknown_recipients: z.boolean().default(true),
       allow_unlimited_approvals: z.boolean().default(false),
       require_human_for_unknown_contracts: z.boolean().default(true),
       blocked_functions: list(z.string()),
@@ -45,6 +61,8 @@ export const PolicySchema = z.object({
     .default({
       allowed_contracts: [],
       blocked_contracts: [],
+      allowed_recipients: [],
+      require_human_for_unknown_recipients: true,
       allow_unlimited_approvals: false,
       require_human_for_unknown_contracts: true,
       blocked_functions: [],
@@ -75,6 +93,11 @@ export interface Policy {
   maxTransaction?: bigint;
   maxDailySpend?: bigint;
   account?: Address;
+  /** The only wallet the agent may send from, when set. */
+  address?: Address;
+  tokenLimits: TokenLimit[];
+  allowedRecipients: ContractRef[];
+  requireHumanForUnknownRecipients: boolean;
   allowedContracts: ContractRef[];
   blockedContracts: ContractRef[];
   allowUnlimitedApprovals: boolean;
@@ -106,6 +129,16 @@ export function compilePolicy(input: unknown): Policy {
     maxTransaction: p.wallet.max_transaction !== undefined ? parsePolicyAmount(p.wallet.max_transaction) : undefined,
     maxDailySpend: p.wallet.max_daily_spend !== undefined ? parsePolicyAmount(p.wallet.max_daily_spend) : undefined,
     account: p.wallet.account ? normalizeAddress(p.wallet.account, "wallet.account") : undefined,
+    address: p.wallet.address ? normalizeAddress(p.wallet.address, "wallet.address") : undefined,
+    tokenLimits: p.wallet.token_limits.map((t) => ({
+      address: normalizeAddress(t.address, "token_limits"),
+      symbol: t.symbol,
+      decimals: t.decimals,
+      maxTransaction: t.max_transaction !== undefined ? parseTokenAmount(t.max_transaction, t.symbol, t.decimals) : undefined,
+      maxDailySpend: t.max_daily_spend !== undefined ? parseTokenAmount(t.max_daily_spend, t.symbol, t.decimals) : undefined,
+    })),
+    allowedRecipients: refs(p.permissions.allowed_recipients, "allowed_recipients"),
+    requireHumanForUnknownRecipients: p.permissions.require_human_for_unknown_recipients,
     allowedContracts: refs(p.permissions.allowed_contracts, "allowed_contracts"),
     blockedContracts: refs(p.permissions.blocked_contracts, "blocked_contracts"),
     allowUnlimitedApprovals: p.permissions.allow_unlimited_approvals,
@@ -138,5 +171,9 @@ export function labelFor(policy: Policy, address?: Address): string | undefined 
   if (!address) return undefined;
   const a = address.toLowerCase();
   if (policy.account?.toLowerCase() === a) return "Agent account";
-  return [...policy.allowedContracts, ...policy.blockedContracts].find((c) => c.address.toLowerCase() === a)?.label;
+  if (policy.address?.toLowerCase() === a) return "Agent wallet";
+  return (
+    [...policy.allowedContracts, ...policy.blockedContracts, ...policy.allowedRecipients].find((c) => c.address.toLowerCase() === a)?.label ??
+    policy.tokenLimits.find((t) => t.address.toLowerCase() === a)?.symbol
+  );
 }

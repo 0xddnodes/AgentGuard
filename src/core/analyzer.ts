@@ -1,6 +1,7 @@
 import { fmtEth, fmtTokenAmount } from "./amount.js";
 import { flattenCalls, short } from "./engine.js";
 import { labelFor, type Policy } from "./policy.js";
+import { fmtToken } from "./tokens.js";
 import type { AiAnalysis, DecodedTransaction, Verdict } from "./types.js";
 
 /**
@@ -12,23 +13,31 @@ import type { AiAnalysis, DecodedTransaction, Verdict } from "./types.js";
  *  - openai:  LLM analysis when OPENAI_API_KEY is set.
  */
 
+/** Every call in a batch, spelled out: a person approving it must see what is inside. */
+const steps = (tx: DecodedTransaction, policy: Policy) => (tx.calls ?? []).map((c, i) => `(${i + 1}) ${describe(c, policy)}`).join(" ");
+
 export function describe(tx: DecodedTransaction, policy: Policy): string {
   const who = (a?: string) => {
     const l = labelFor(policy, a as `0x${string}`);
     return l ? `${l} (${short(a!)})` : short(a ?? "?");
   };
+  // "40 USDC" when the policy knows the token's decimals; raw base units otherwise.
+  const tokens = (raw: bigint, token: string) => {
+    const t = policy.tokenLimits.find((l) => l.address.toLowerCase() === token.toLowerCase());
+    return t ? fmtToken(raw, t) : `${fmtTokenAmount(raw)} base units of token ${who(token)}`;
+  };
   switch (tx.category) {
     case "native-transfer":
       return `Send ${fmtEth(tx.value)} to ${who(tx.to)}.`;
     case "token-transfer":
-      return `Transfer ${fmtTokenAmount(tx.args.amount as bigint)} base units of token ${who(tx.to)} to ${who(tx.recipient)}.`;
+      return `Transfer ${tokens(tx.args.amount as bigint, tx.to)} to ${who(tx.recipient)}.`;
     case "approval": {
       const a = tx.approval;
       if (!a) return `Revoke operator approval on ${who(tx.to)}.`;
       if (a.allAssets) return `Give ${who(a.spender)} control over EVERY asset in collection ${who(a.token)}.`;
       return a.unlimited
         ? `Approve ${who(a.spender)} to spend an UNLIMITED amount of token ${who(a.token)}.`
-        : `Approve ${who(a.spender)} to spend ${fmtTokenAmount(a.amount)} base units of token ${who(a.token)}.`;
+        : `Approve ${who(a.spender)} to spend ${tokens(a.amount, a.token)}.`;
     }
     case "swap":
       return `Swap via ${who(tx.to)}${tx.value > 0n ? ` using ${fmtEth(tx.value)}` : ""}, output to ${who(tx.recipient)}.`;
@@ -38,14 +47,13 @@ export function describe(tx: DecodedTransaction, policy: Policy): string {
       return `Transfer NFT #${String(tx.args.tokenId)} from collection ${who(tx.to)} to ${who(tx.recipient)}.`;
     case "account-execute": {
       if (tx.batchTooDeep) return `Smart account ${who(tx.to)} executes a batch nested too deep to unpack.`;
-      const parts = (tx.calls ?? []).map((c) => `${c.functionName ?? (c.category === "native-transfer" ? "send" : c.selector)} on ${who(c.to)}${c.value > 0n ? ` (${fmtEth(c.value)})` : ""}`);
-      return `Smart account ${who(tx.to)} executes ${parts.length} call${parts.length === 1 ? "" : "s"}: ${parts.join("; ")}.`;
+      const n = tx.calls?.length ?? 0;
+      return `Smart account ${who(tx.to)} executes ${n} call${n === 1 ? "" : "s"}: ${steps(tx, policy)}`;
     }
     case "multicall": {
       const n = (tx.args.data as unknown[]).length;
       if (tx.batchTooDeep) return `Batch of ${n} calls on ${who(tx.to)}, nested too deep to unpack.`;
-      const names = (tx.calls ?? []).map((c) => c.functionName ?? c.selector ?? "?").join(", ");
-      return `Batch of ${n} call${n === 1 ? "" : "s"} on ${who(tx.to)}${tx.value > 0n ? ` using ${fmtEth(tx.value)}` : ""}: ${names}.`;
+      return `Batch of ${n} call${n === 1 ? "" : "s"} on ${who(tx.to)}${tx.value > 0n ? ` using ${fmtEth(tx.value)}` : ""}: ${steps(tx, policy)}`;
     }
     default:
       return `Call unknown function ${tx.selector} on ${who(tx.to)}${tx.value > 0n ? ` with ${fmtEth(tx.value)}` : ""}.`;

@@ -1,9 +1,11 @@
+import { randomBytes } from "node:crypto";
 import pc from "picocolors";
 import { fmtEth } from "../core/amount.js";
+import { ApprovalQueue, type Approval } from "../core/approvals.js";
 import { DEFAULT_LEDGER_FILE, FileLedger } from "../core/ledger.js";
 import { loadPolicy } from "../core/policy.js";
 import { createAgentGuardServer } from "../server.js";
-import { banner, decisionColor } from "../ui/render.js";
+import { banner, clean, decisionColor } from "../ui/render.js";
 
 export interface ServeOptions {
   policy: string;
@@ -13,6 +15,26 @@ export interface ServeOptions {
   token?: string;
   offline?: boolean;
   insecure?: boolean;
+  operatorToken?: string;
+  approvalTtl: string;
+  notify?: string;
+  approvals?: boolean;
+}
+
+/** What the calldata does, not what the agent called it. */
+const what = (a: Approval) => clean(a.verdict.analysis?.summary ?? a.verdict.tx.to);
+
+/** POST a plain JSON message to a webhook. Failing to notify must never affect the decision. */
+async function notify(url: string, a: Approval): Promise<void> {
+  const why = a.verdict.findings.find((f) => f.effect === "review");
+  const text = `AgentGuard needs a human: ${what(a)} ${why ? `${why.title}. ` : ""}Approve with: agentguard approve ${a.id}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text, id: a.id, expiresAt: a.expiresAt }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`webhook answered ${res.status}`);
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
@@ -31,16 +53,34 @@ export async function serveCommand(opts: ServeOptions): Promise<number> {
     );
   }
 
+  const ttlMinutes = Number(opts.approvalTtl);
+  if (!(ttlMinutes > 0 && ttlMinutes <= 24 * 60)) throw new Error(`Invalid --approval-ttl: ${opts.approvalTtl} (minutes, up to 1440)`);
+  if (opts.notify && !/^https?:\/\//.test(opts.notify)) throw new Error("--notify must be an http(s) URL");
+  const configured = opts.operatorToken ?? process.env.AGENTGUARD_OPERATOR_TOKEN;
+  const operatorToken = opts.approvals === false ? undefined : configured || randomBytes(24).toString("base64url");
+  const approvals = new ApprovalQueue(policy, ledger, {
+    ttlMs: ttlMinutes * 60_000,
+    onRequest: (a) => {
+      console.log(`  ${pc.yellow("◆ needs a human")}  ${pc.bold(a.id)}  ${what(a)}`);
+      console.log(pc.dim(`    agentguard approve ${a.id}   or   agentguard deny ${a.id}   · expires in ${ttlMinutes} min`));
+      if (opts.notify) notify(opts.notify, a).catch((e: Error) => console.log(pc.yellow(`    could not notify: ${e.message}`)));
+    },
+  });
+
   const server = createAgentGuardServer({
     policy,
     ledger,
     token,
+    operatorToken,
+    approvals,
+    loopbackOnly: LOOPBACK.has(opts.host),
     offline: opts.offline,
     onDecision: (v, route) => {
       const time = new Date().toLocaleTimeString("en-GB", { hour12: false });
-      const why = v.findings.find((f) => f.effect !== "none")?.title;
+      const human = route === "approve" ? "approved by human" : route === "deny" ? "denied by human" : undefined;
+      const why = human ?? v.findings.find((f) => f.effect !== "none")?.title;
       console.log(
-        `  ${pc.dim(time)}  ${pc.dim(route.padEnd(9))} ${decisionColor(v.decision)(pc.bold(v.decision.padEnd(8)))} ${fmtEth(v.tx.value).padEnd(11)} ${v.label ?? v.tx.to}${why ? pc.dim(` · ${why}`) : ""}`,
+        `  ${pc.dim(time)}  ${pc.dim(route.padEnd(9))} ${decisionColor(v.decision)(pc.bold(v.decision.padEnd(8)))} ${fmtEth(v.tx.value).padEnd(11)} ${clean(v.label ?? v.tx.to)}${why ? pc.dim(` · ${why}`) : ""}`,
       );
     },
   });
@@ -62,6 +102,15 @@ export async function serveCommand(opts: ServeOptions): Promise<number> {
   console.log(`  ${pc.cyan("GET ")} /v1/spend       ${pc.dim("?wallet=0x… approved spend, last 24h")}`);
   console.log(`  ${pc.cyan("GET ")} /v1/ledger      ${pc.dim("audit trail")}`);
   console.log(`  ${pc.cyan("GET ")} /v1/policy`);
+  if (operatorToken) {
+    console.log(`  ${pc.cyan("GET ")} /v1/approvals/:id  ${pc.dim("?wait=30 outcome of a REVIEW")}`);
+    console.log("");
+    if (configured) console.log(pc.dim("  human approvals on · operator token from your configuration"));
+    else {
+      console.log(`  ${pc.yellow("human approvals on")} ${pc.dim("· in another terminal, never in your agent's environment:")}`);
+      console.log(`  export AGENTGUARD_OPERATOR_TOKEN=${operatorToken}`);
+    }
+  }
   console.log("");
   console.log(pc.dim(`  try:  curl -s ${base}/v1/authorize -d @examples/transactions/01-permitted-swap.json${token ? ' -H "Authorization: Bearer $AGENTGUARD_TOKEN"' : ""}`));
   console.log("");

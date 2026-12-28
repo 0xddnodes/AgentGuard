@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.4.0: human approvals and token limits
+
+`REVIEW` used to be a dead end: it told the agent to find a human, with no way for that
+human to answer. And spending limits only counted ETH, so an agent could send every USDC
+it held to a stranger in a transaction worth "0 ETH".
+
+### Added
+- **Human approvals.** `agentguard serve` queues each `REVIEW`. Decide with
+  `agentguard approvals`, `approve <id>` and `deny <id>`; the agent long-polls
+  `GET /v1/approvals/:id?wait=60`. Deciding needs a separate operator token, requests
+  expire after 15 minutes, and each decision lands in the ledger with an optional note.
+- **Token limits.** `wallet.token_limits` caps a token per transaction and per rolling 24h,
+  in its own units. Counts transfers, swaps and approvals, including inside batches.
+- **`allowed_recipients`** and **`wallet.address`** in the policy.
+- `--notify <url>` posts to a webhook when a human is needed.
+- Reports show `40 USDC` instead of base units, and spell out every call in a batch.
+- SDK: `ApprovalQueue`, `txDigest()`, `tokenOutflows()`, `spendContext()`.
+
+### Security
+Problems found while reviewing 0.3.0, each now covered by a test:
+- **Token transfers to strangers were approved** if the token contract was allowlisted.
+  Payments to unknown recipients now go to REVIEW (`unknown-recipient`).
+- **Leaving out `from` skipped checks.** A redirected swap was approved, and spend went to
+  an empty wallet with its own budget. Now REVIEW (`missing-sender`).
+- **A negative numeric `value` was accepted** and gave daily budget back. Values given as
+  numbers must now be whole, non-negative wei.
+- **Web pages could call a local server.** Requests with an `Origin` header are refused, as
+  are unexpected `Host` headers when bound to localhost.
+- Control characters in labels and intents are stripped before printing.
+- A hard limit can't be approved away: approving checks every rule again, under the same
+  lock as other spending.
+
+### Changed
+Stricter by default. To pay a wallet without asking a human, add it to `allowed_recipients`,
+or set `require_human_for_unknown_recipients: false`. Include `from` in every transaction.
+
+44 new tests (98 total).
+
 ## 0.3.0: AgentGuard Server and persistent ledger
 
 `max_daily_spend` used to hold only within a single `simulate` run, or with a hand-passed

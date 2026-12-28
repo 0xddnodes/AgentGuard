@@ -8,6 +8,12 @@ wallet:
   max_transaction: 0.05 ETH
   max_daily_spend: 0.2 ETH
   account: "0x15EE777Fda37B88C7ed351B7C9AcbAC64F2Ff86D"   # the agent's ERC-4337 smart account
+  token_limits:
+    - address: "0xE7cEc8dB6d5ef047f2aA619d3AbBd6468AabB196"
+      symbol: USDC
+      decimals: 6
+      max_transaction: 500 USDC
+      max_daily_spend: 1000 USDC
 
 permissions:
   allowed_contracts:

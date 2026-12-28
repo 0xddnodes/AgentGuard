@@ -45,11 +45,20 @@ wallet:
   max_transaction: ${a.maxTransaction}     # hard cap per transaction
   max_daily_spend: ${a.maxDailySpend}      # rolling cap per day
   # account: "0xYourSmartAccount"   # ERC-4337 account: execute/executeBatch are checked call by call
+  # address: "0xYourAgentWallet"    # reject transactions from any other wallet
+  token_limits: []                 # limits in the token's own units, e.g.
+  #  - address: "0xUSDC"
+  #    symbol: USDC
+  #    decimals: 6
+  #    max_transaction: 500 USDC
+  #    max_daily_spend: 1000 USDC
 
 permissions:
   allowed_contracts:
 ${contracts}
   blocked_contracts: []
+  allowed_recipients: []           # wallets the agent may pay without asking
+  require_human_for_unknown_recipients: true
   allow_unlimited_approvals: ${a.allowUnlimitedApprovals}
   require_human_for_unknown_contracts: ${a.requireHumanForUnknownContracts}
   blocked_functions: []            # e.g. [setApprovalForAll]

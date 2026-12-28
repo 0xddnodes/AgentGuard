@@ -6,7 +6,7 @@ import { applyAnalysis, evaluate } from "../core/engine.js";
 import { loadTransactions } from "../core/io.js";
 import { loadPolicy } from "../core/policy.js";
 import type { Decision, Verdict } from "../core/types.js";
-import { EXIT_CODES, decisionColor, renderVerdict, toJson } from "../ui/render.js";
+import { EXIT_CODES, clean, decisionColor, renderVerdict, toJson } from "../ui/render.js";
 
 export interface SimulateOptions {
   policy: string;
@@ -45,10 +45,11 @@ export async function simulateCommand(files: string[], opts: SimulateOptions): P
   const txs = loadTransactions(files);
   const rpc = opts.rpc ?? process.env.AGENTGUARD_RPC_URL;
   let spent = opts.spent ? parsePolicyAmount(opts.spent) : 0n;
+  const tokens: Record<string, bigint> = {};
   const rows: { source: string; v: Verdict; dry?: DryRun }[] = [];
 
   for (const { source, tx } of txs) {
-    let v = evaluate(tx, policy, { spentToday: spent });
+    let v = evaluate(tx, policy, { spentToday: spent, tokensSpentToday: tokens });
     v = applyAnalysis(v, await analyze(v, policy, { offline: opts.offline }), policy);
     const dry = rpc ? await dryRun(rpc, v, tx.data) : undefined;
     if (dry && !dry.ok && v.decision === "APPROVE") {
@@ -68,7 +69,10 @@ export async function simulateCommand(files: string[], opts: SimulateOptions): P
         ],
       };
     }
-    if (v.decision === "APPROVE") spent += v.tx.value;
+    if (v.decision === "APPROVE") {
+      spent += v.tx.value;
+      for (const [t, n] of Object.entries(v.tokenSpend)) tokens[t] = (tokens[t] ?? 0n) + n;
+    }
     rows.push({ source, v, dry });
   }
 
@@ -85,7 +89,7 @@ export async function simulateCommand(files: string[], opts: SimulateOptions): P
     let running = opts.spent ? parsePolicyAmount(opts.spent) : 0n;
     rows.forEach(({ source, v, dry }, i) => {
       if (v.decision === "APPROVE") running += v.tx.value;
-      const label = (v.label ?? source).slice(0, 32).padEnd(34);
+      const label = clean(v.label ?? source).slice(0, 32).padEnd(34);
       const c = decisionColor(v.decision);
       const why = v.findings.find((f) => f.effect !== "none")?.title;
       console.log(

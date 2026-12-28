@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { Command } from "commander";
 import pc from "picocolors";
+import { approvalsCommand, resolveCommand } from "./commands/approvals.js";
 import { demoCommand } from "./commands/demo.js";
 import { initCommand } from "./commands/init.js";
 import { inspectCommand } from "./commands/inspect.js";
@@ -47,6 +48,8 @@ ${pc.bold("Examples")}
   $ cat tx.json | agentguard inspect - --json
   $ agentguard simulate examples/transactions --policy examples/agentguard.yaml
   $ agentguard serve --policy examples/agentguard.yaml
+  $ agentguard approvals
+  $ agentguard approve 3f9a1c20
   $ agentguard inspect tx.json --ledger
   $ agentguard demo
 `,
@@ -93,7 +96,25 @@ program
   .option("--token <token>", "require this bearer token (or set AGENTGUARD_TOKEN)")
   .option("--offline", "never call an LLM; use the built-in analyzer")
   .option("--insecure", "allow binding a non-loopback host without a token")
+  .option("--operator-token <token>", "token for approving REVIEWs (or AGENTGUARD_OPERATOR_TOKEN; generated if unset)")
+  .option("--approval-ttl <minutes>", "how long a request waits for a human", "15")
+  .option("--notify <url>", "POST a JSON message to this webhook when a human is needed")
+  .option("--no-approvals", "turn human approvals off; REVIEW is final")
   .action(run((opts) => serveCommand(opts)));
+
+const operator = (c: Command) =>
+  c
+    .option("--url <url>", "AgentGuard server", process.env.AGENTGUARD_URL ?? "http://127.0.0.1:8787")
+    .option("--token <token>", "operator token (or AGENTGUARD_OPERATOR_TOKEN)")
+    .option("--json", "machine-readable output");
+
+operator(program.command("approvals").description("List transactions waiting for a human")).action(run((opts) => approvalsCommand(opts)));
+operator(program.command("approve").description("Approve a waiting transaction, once").argument("<id>"))
+  .option("--note <text>", "recorded in the ledger")
+  .action(run((id, opts) => resolveCommand("approve", id, opts)));
+operator(program.command("deny").description("Deny a waiting transaction").argument("<id>"))
+  .option("--note <text>", "recorded in the ledger")
+  .action(run((id, opts) => resolveCommand("deny", id, opts)));
 
 program
   .command("ledger")

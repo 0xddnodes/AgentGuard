@@ -28,7 +28,7 @@ describe("spending limits", () => {
   });
 
   it("approves at exactly the per-tx limit", () => {
-    expect(evaluate({ to: DEMO.agentWallet, value: "0.05 ETH" }, policy).decision).toBe("APPROVE");
+    expect(evaluate({ from: DEMO.agentSigner, to: DEMO.agentWallet, value: "0.05 ETH" }, policy).decision).toBe("APPROVE");
   });
 });
 
@@ -68,7 +68,7 @@ describe("unknown contracts", () => {
 
 describe("AI can only escalate", () => {
   it("escalates APPROVE → REVIEW on intent mismatch", () => {
-    const v = evaluate({ to: DEMO.agentWallet, value: "0.01 ETH", agent: { intent: "swap ETH for USDC" } }, policy);
+    const v = evaluate({ from: DEMO.agentSigner, to: DEMO.agentWallet, value: "0.01 ETH", agent: { intent: "swap ETH for USDC" } }, policy);
     expect(v.decision).toBe("APPROVE");
     const out = applyAnalysis(v, offlineAnalysis(v, policy), policy);
     expect(out.decision).toBe("REVIEW");

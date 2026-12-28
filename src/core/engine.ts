@@ -7,6 +7,7 @@ export function flattenCalls(tx: DecodedTransaction): DecodedTransaction[] {
   return [tx, ...(tx.calls ?? []).flatMap(flattenCalls)];
 }
 import { labelFor, type Policy } from "./policy.js";
+import { fmtToken, tokenOutflows } from "./tokens.js";
 import type {
   AiAnalysis,
   Decision,
@@ -202,7 +203,107 @@ export const RULES: Record<string, Rule> = {
       ),
     ];
   },
+
+  // An allowlisted token contract says nothing about who receives the tokens.
+  "unknown-recipient": (tx, p) => {
+    const to = paymentTo(tx);
+    if (!to || !p.requireHumanForUnknownRecipients) return [];
+    if (eq(to, tx.from) || eq(to, p.account) || eq(to, p.address)) return [];
+    if ([p.allowedRecipients, p.allowedContracts, p.blockedContracts].some((l) => inList(to, l))) return [];
+    return [
+      finding(
+        "unknown-recipient",
+        "high",
+        "review",
+        "Payment to unknown recipient",
+        `${short(to)} is not on the allowlist. A human must sign off before the agent can pay it.`,
+      ),
+    ];
+  },
+
+  // Redirect checks and daily caps are per wallet; without a sender they would silently not apply.
+  "missing-sender": (tx, p) => {
+    if (tx.from || (tx.category === "account-execute" && eq(tx.to, p.account))) return [];
+    const spends = tx.value > 0n || Object.keys(tokenOutflows(flattenCalls(tx))).length > 0;
+    if (!spends && !flattenCalls(tx).some((c) => c.category === "swap")) return [];
+    return [
+      finding(
+        "missing-sender",
+        "high",
+        "review",
+        "Sender not specified",
+        "The transaction has no `from`, so AgentGuard can't check whose budget it spends or where swap output should go.",
+      ),
+    ];
+  },
+
+  "wrong-sender": (tx, p) => {
+    if (!p.address || !tx.from || eq(tx.from, p.address) || eq(tx.from, p.account)) return [];
+    if (tx.category === "account-execute" && eq(tx.to, p.account)) return [];
+    return [
+      finding(
+        "wrong-sender",
+        "critical",
+        "reject",
+        "Transaction from another wallet",
+        `${short(tx.from)} is not the agent wallet this policy covers (${short(p.address)}).`,
+      ),
+    ];
+  },
+
+  "token-limit": (tx, p, ctx) => {
+    const calls = flattenCalls(tx);
+    const spend = tokenOutflows(calls);
+    return p.tokenLimits.flatMap((t) => {
+      const key = t.address.toLowerCase();
+      const out = spend[key] ?? 0n;
+      const spent = ctx.tokensSpentToday[key] ?? 0n;
+      const found: Finding[] = [];
+      if (t.maxTransaction !== undefined && out > t.maxTransaction)
+        found.push(
+          finding(
+            "token-limit",
+            "high",
+            "reject",
+            `Transaction exceeds ${t.symbol} limit`,
+            `${fmtToken(out, t)} is above the per-transaction limit of ${fmtToken(t.maxTransaction, t)}.`,
+          ),
+        );
+      if (t.maxDailySpend !== undefined && out > 0n && spent + out > t.maxDailySpend)
+        found.push(
+          finding(
+            "token-limit",
+            "high",
+            "reject",
+            `Daily ${t.symbol} limit exceeded`,
+            `${fmtToken(spent, t)} already spent today + ${fmtToken(out, t)} would exceed the daily cap of ${fmtToken(t.maxDailySpend, t)}.`,
+          ),
+        );
+      // An approval is a promise to let someone else spend, so it answers to the same limit.
+      const cap = t.maxTransaction ?? t.maxDailySpend;
+      const allowance = calls.find((c) => c.approval && !c.approval.unlimited && eq(c.approval.token, t.address) && cap !== undefined && c.approval.amount > cap);
+      if (allowance)
+        found.push(
+          finding(
+            "token-limit",
+            "high",
+            "reject",
+            `Approval exceeds ${t.symbol} limit`,
+            `Letting ${name(p, allowance.approval!.spender)} spend ${fmtToken(allowance.approval!.amount, t)} is above the limit of ${fmtToken(cap!, t)}.`,
+          ),
+        );
+      return found;
+    });
+  },
 };
+
+/** Where a plain payment (ETH, ERC-20 or NFT transfer) lands. Swaps have their own rule. */
+const paymentTo = (tx: DecodedTransaction): Address | undefined =>
+  tx.category === "native-transfer" && tx.value === 0n
+    ? undefined
+    : tx.category === "native-transfer" || tx.category === "token-transfer" || tx.category === "nft"
+      ? tx.recipient
+      : undefined;
 
 const SEVERITY_WEIGHT: Record<Severity, number> = { critical: 45, high: 30, medium: 15, low: 5, info: 0 };
 
@@ -224,8 +325,8 @@ export function decide(findings: Finding[]): Decision {
  * a batch share the envelope, so these only run once, on the outer transaction.
  */
 const ENVELOPE_RULES = new Set(["chain-mismatch", "blocked-contract", "unknown-contract", "max-transaction", "max-daily-spend"]);
-/** Value limits apply once, to the total the whole transaction moves. */
-const VALUE_RULES = new Set(["max-transaction", "max-daily-spend"]);
+/** Rules about the whole transaction: its sender, and the total it moves. Applied once. */
+const VALUE_RULES = new Set(["max-transaction", "max-daily-spend", "token-limit", "missing-sender", "wrong-sender"]);
 
 /** Run every rule against the transaction and, recursively, every call inside a batch. */
 function runRules(tx: DecodedTransaction, policy: Policy, ctx: Required<EvaluationContext>, path: string): Finding[] {
@@ -250,7 +351,7 @@ export function evaluate(input: ProposedTransaction, policy: Policy, ctx: Evalua
   const total = flattenCalls(decoded).reduce((sum, c) => sum + c.value, 0n);
   const tx: DecodedTransaction = total === decoded.value ? decoded : { ...decoded, value: total, ownValue: decoded.value };
   const spentToday = ctx.spentToday ?? 0n;
-  const findings = runRules(tx, policy, { spentToday }, "");
+  const findings = runRules(tx, policy, { spentToday, tokensSpentToday: ctx.tokensSpentToday ?? {} }, "");
   return {
     decision: decide(findings),
     riskScore: riskScore(findings),
@@ -262,6 +363,7 @@ export function evaluate(input: ProposedTransaction, policy: Policy, ctx: Evalua
       spentToday,
       spentAfter: spentToday + tx.value,
     },
+    tokenSpend: tokenOutflows(flattenCalls(tx)),
     label: input.label,
     intent: input.agent?.intent,
   };

@@ -5,7 +5,8 @@ import { analyze } from "./analyzer.js";
 import { decodeTransaction } from "./decoder.js";
 import { applyAnalysis, evaluate } from "./engine.js";
 import type { Policy } from "./policy.js";
-import type { Decision, DecodedTransaction, ProposedTransaction, Verdict } from "./types.js";
+import type { TokenAmounts } from "./tokens.js";
+import type { Decision, DecodedTransaction, EvaluationContext, ProposedTransaction, Verdict } from "./types.js";
 
 /**
  * The ledger remembers every decision AgentGuard makes. It does two jobs:
@@ -25,12 +26,17 @@ export interface LedgerEntry {
   decision: Decision;
   /** Total native value in wei, as a string. */
   value: string;
+  /** Tokens spent, raw units as strings, keyed by lowercase token address. */
+  tokens?: Record<string, string>;
   to: string;
   label?: string;
   intent?: string;
   riskScore: number;
   rules: string[];
   source: string;
+  /** Set when a human decided this one. */
+  approvalId?: string;
+  note?: string;
 }
 
 /**
@@ -59,26 +65,41 @@ export class MemoryLedger {
 
   /** Value approved for `wallet` in the 24h before `now`. */
   spentInWindow(wallet: string, now: Date = new Date()): bigint {
-    const since = now.getTime() - SPEND_WINDOW_MS;
-    const w = wallet.toLowerCase();
-    return this.entries
-      .filter((e) => e.decision === "APPROVE" && e.wallet === w && Date.parse(e.ts) > since && Date.parse(e.ts) <= now.getTime())
-      .reduce((sum, e) => sum + BigInt(e.value), 0n);
+    return this.approvedInWindow(wallet, now).reduce((sum, e) => sum + BigInt(e.value), 0n);
   }
 
-  record(v: Verdict, source: string, now: Date = new Date()): LedgerEntry {
+  /** Tokens approved for `wallet` in the 24h before `now`. */
+  tokensInWindow(wallet: string, now: Date = new Date()): TokenAmounts {
+    const out: TokenAmounts = {};
+    for (const e of this.approvedInWindow(wallet, now))
+      for (const [t, n] of Object.entries(e.tokens ?? {})) out[t] = (out[t] ?? 0n) + BigInt(n);
+    return out;
+  }
+
+  private approvedInWindow(wallet: string, now: Date): LedgerEntry[] {
+    const since = now.getTime() - SPEND_WINDOW_MS;
+    const w = wallet.toLowerCase();
+    return this.entries.filter(
+      (e) => e.decision === "APPROVE" && e.wallet === w && Date.parse(e.ts) > since && Date.parse(e.ts) <= now.getTime(),
+    );
+  }
+
+  record(v: Verdict, source: string, now: Date = new Date(), extra: Pick<LedgerEntry, "approvalId" | "note"> = {}): LedgerEntry {
+    const tokens = Object.entries(v.tokenSpend).map(([t, n]) => [t, n.toString()]);
     const entry: LedgerEntry = {
       id: randomUUID(),
       ts: now.toISOString(),
       wallet: spendingWallet(v.tx),
       decision: v.decision,
       value: v.tx.value.toString(),
+      ...(tokens.length ? { tokens: Object.fromEntries(tokens) } : {}),
       to: v.tx.to,
       label: v.label,
       intent: v.intent,
       riskScore: v.riskScore,
       rules: [...new Set(v.findings.map((f) => f.rule))],
       source,
+      ...extra,
     };
     this.append(entry);
     return entry;
@@ -98,6 +119,8 @@ export class MemoryLedger {
   }
 }
 
+const isAmount = (x: unknown) => typeof x === "string" && /^\d+$/.test(x);
+
 /** JSONL file ledger: one decision per line, append-only, survives restarts. */
 export class FileLedger extends MemoryLedger {
   readonly path: string;
@@ -113,7 +136,7 @@ export class FileLedger extends MemoryLedger {
         if (!line.trim()) continue;
         try {
           const e = JSON.parse(line) as LedgerEntry;
-          if (typeof e.wallet === "string" && typeof e.value === "string" && typeof e.ts === "string") this.entries.push(e);
+          if (typeof e.wallet === "string" && typeof e.ts === "string" && isAmount(e.value) && Object.values(e.tokens ?? {}).every(isAmount)) this.entries.push(e);
           else skipped++;
         } catch {
           skipped++;
@@ -128,6 +151,11 @@ export class FileLedger extends MemoryLedger {
     appendFileSync(this.path, JSON.stringify(entry) + "\n");
     super.append(entry);
   }
+}
+
+/** What `wallet` has already spent, in the shape the policy engine expects. */
+export function spendContext(ledger: MemoryLedger, wallet: string, now?: Date): Required<EvaluationContext> {
+  return { spentToday: ledger.spentInWindow(wallet, now), tokensSpentToday: ledger.tokensInWindow(wallet, now) };
 }
 
 export interface AuthorizeOptions {
@@ -150,8 +178,7 @@ export async function authorize(
 ): Promise<{ verdict: Verdict; entry?: LedgerEntry }> {
   return ledger.exclusive(async () => {
     const wallet = spendingWallet(decodeTransaction(input));
-    const spentToday = ledger.spentInWindow(wallet, opts.now);
-    let verdict = evaluate(input, policy, { spentToday });
+    let verdict = evaluate(input, policy, spendContext(ledger, wallet, opts.now));
     verdict = applyAnalysis(verdict, await analyze(verdict, policy, { offline: opts.offline }), policy);
     const entry = opts.record === false ? undefined : ledger.record(verdict, opts.source ?? "sdk", opts.now);
     return { verdict, entry };
