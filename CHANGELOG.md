@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.1: misspelled limits are errors
+
+### Security
+- **A misspelled policy key silently removed the limit.** `max_transacton: 0.05 ETH` loaded
+  as a valid policy with no per-transaction cap. Unknown keys are now an error at every level.
+  If your policy has extra keys, loading it will name them; fix or remove them.
+
+### Fixed
+- `GET /v1/spend` reports token spend against each token's daily cap, not only ETH.
+- `GET /v1/policy` includes `address`, `blockedFunctions` and `enforceSelfRecipient`.
+- Invalid JSON on stdin says so, instead of showing a bare parser error.
+- `.env.example` lists the server and operator settings.
+
+5 new tests (103 total).
+
 ## 0.4.0: human approvals and token limits
 
 `REVIEW` used to be a dead end: it told the agent to find a human, with no way for that

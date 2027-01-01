@@ -258,7 +258,7 @@ if verdict["decision"] != "APPROVE":
 |---|---|
 | `POST /v1/authorize` | Evaluate and **record**. Approved value counts toward the daily cap. |
 | `POST /v1/inspect` | Dry run. Same verdict, nothing recorded. |
-| `GET /v1/spend?wallet=0x…` | Approved spend in the last 24h vs. the cap. |
+| `GET /v1/spend?wallet=0x…` | Approved ETH and token spend in the last 24h vs. the caps. |
 | `GET /v1/ledger?limit=50` | Audit trail of recent decisions. |
 | `GET /v1/policy` | What the loaded policy enforces. |
 | `GET /v1/approvals/:id?wait=30` | Outcome of a REVIEW. Waits up to 60s for a human. |
@@ -322,6 +322,8 @@ agentguard inspect tx.json --json > verdict.json && sign_and_send tx.json
 ---
 
 ## 📜 Policy reference
+
+Unknown keys are an error, so a misspelled limit can't silently turn itself off.
 
 ```yaml
 version: 1

@@ -39,7 +39,12 @@ export function loadTransactions(paths: string[]): LoadedTx[] {
 export async function readStdin(): Promise<LoadedTx[]> {
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c as Buffer);
-  const json = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  let json: unknown;
+  try {
+    json = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch (e) {
+    throw new Error(`Could not parse stdin: ${(e as Error).message}`);
+  }
   const list = Array.isArray(json) ? json : [json];
-  return list.map((tx, i) => ({ source: `stdin#${i + 1}`, tx }));
+  return list.map((tx, i) => ({ source: `stdin#${i + 1}`, tx: tx as ProposedTransaction }));
 }

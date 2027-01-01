@@ -14,19 +14,20 @@ const amount = z.union([z.string(), z.number()]);
 const list = <T extends z.ZodTypeAny>(t: T) => z.preprocess((v) => (v === null ? undefined : v), z.array(t).default([]));
 const contractEntry = z.union([
   z.string(),
-  z.object({ address: z.string(), label: z.string().optional() }),
+  z.strictObject({ address: z.string(), label: z.string().optional() }),
 ]);
 
-export const PolicySchema = z.object({
+/** Strict on purpose: a misspelled key must be an error, or the limit it was meant to set silently disappears. */
+export const PolicySchema = z.strictObject({
   version: z.literal(1).default(1),
   network: z
-    .object({
+    .strictObject({
       name: z.string().default("robinhood-chain-testnet"),
       chain_id: z.number().int().positive().optional(),
     })
     .default({ name: "robinhood-chain-testnet" }),
   wallet: z
-    .object({
+    .strictObject({
       max_transaction: amount.optional(),
       max_daily_spend: amount.optional(),
       /** The agent's ERC-4337 smart account. execute()/executeBatch() on it are unpacked and checked call by call. */
@@ -35,7 +36,7 @@ export const PolicySchema = z.object({
       address: z.string().optional(),
       /** Limits in a token's own units. Amounts look like "500 USDC". */
       token_limits: list(
-        z.object({
+        z.strictObject({
           address: z.string(),
           symbol: z.string().min(1),
           decimals: z.number().int().min(0).max(36),
@@ -46,7 +47,7 @@ export const PolicySchema = z.object({
     })
     .default({ token_limits: [] }),
   permissions: z
-    .object({
+    .strictObject({
       allowed_contracts: list(contractEntry),
       blocked_contracts: list(contractEntry),
       /** People and wallets the agent may pay. Contracts on the allowlist count too. */
@@ -70,7 +71,7 @@ export const PolicySchema = z.object({
       enforce_self_recipient: true,
     }),
   ai: z
-    .object({
+    .strictObject({
       enabled: z.boolean().default(true),
       provider: z.enum(["openai", "offline"]).default("openai"),
       model: z.string().optional(),

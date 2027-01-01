@@ -107,6 +107,7 @@ export function policySummary(p: Policy) {
   return {
     network: p.network,
     account: p.account ?? null,
+    address: p.address ?? null,
     maxTransaction: p.maxTransaction?.toString() ?? null,
     maxDailySpend: p.maxDailySpend?.toString() ?? null,
     allowedContracts: p.allowedContracts,
@@ -114,6 +115,8 @@ export function policySummary(p: Policy) {
     allowUnlimitedApprovals: p.allowUnlimitedApprovals,
     requireHumanForUnknownContracts: p.requireHumanForUnknownContracts,
     allowOpaqueCalldata: p.allowOpaqueCalldata,
+    blockedFunctions: p.blockedFunctions,
+    enforceSelfRecipient: p.enforceSelfRecipient,
     allowedRecipients: p.allowedRecipients,
     requireHumanForUnknownRecipients: p.requireHumanForUnknownRecipients,
     tokenLimits: p.tokenLimits,
@@ -212,10 +215,19 @@ export function createAgentGuardServer(opts: ServerOptions): Server {
       case "GET /v1/spend": {
         const wallet = url.searchParams.get("wallet");
         if (!wallet || !/^0x[0-9a-fA-F]{40}$/.test(wallet)) throw new HttpError(400, "Pass ?wallet=0x… (20-byte address)");
+        const tokens = opts.ledger.tokensInWindow(wallet);
         return json(res, 200, {
           wallet: wallet.toLowerCase(),
           spent24h: opts.ledger.spentInWindow(wallet).toString(),
           maxDailySpend: opts.policy.maxDailySpend?.toString() ?? null,
+          // Raw units, like the wei above. Only tokens the policy limits.
+          tokens: opts.policy.tokenLimits.map((t) => ({
+            address: t.address,
+            symbol: t.symbol,
+            decimals: t.decimals,
+            spent24h: (tokens[t.address.toLowerCase()] ?? 0n).toString(),
+            maxDailySpend: t.maxDailySpend?.toString() ?? null,
+          })),
         });
       }
       case "GET /v1/ledger": {

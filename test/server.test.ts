@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
+import { encodeFunctionData, parseAbi } from "viem";
 import { MemoryLedger } from "../src/core/ledger.js";
-import { parsePolicyYaml } from "../src/core/policy.js";
+import { compilePolicy, parsePolicyYaml } from "../src/core/policy.js";
 import { DEMO, DEMO_POLICY_YAML, SCENARIOS } from "../src/demo/scenarios.js";
 import { createAgentGuardServer, type ServerOptions } from "../src/server.js";
 
@@ -79,6 +80,30 @@ describe("agentguard serve", () => {
     const p = await (await call("/v1/policy")).json();
     expect(p.maxTransaction).toBe("50000000000000000");
     expect(p.account).toBe(DEMO.agentWallet);
+  });
+
+  it("reports token spend next to ETH spend", async () => {
+    const { post, call } = await start();
+    const data = encodeFunctionData({
+      abi: parseAbi(["function swapExactTokensForETH(uint256 amountIn, uint256 amountOutMin, address[] path, address to, uint256 deadline)"]),
+      args: [40_000_000n, 0n, [DEMO.usdc, DEMO.weth], DEMO.agentWallet, 1n],
+    });
+    const tx = { from: DEMO.agentWallet, to: SCENARIOS[0]!.tx.to, data };
+    expect((await (await post("/v1/authorize", tx)).json()).decision).toBe("APPROVE");
+    const spend = await (await call(`/v1/spend?wallet=${DEMO.agentWallet}`)).json();
+    expect(spend.spent24h).toBe("0");
+    expect(spend.tokens).toEqual([
+      { address: policy.tokenLimits[0]!.address, symbol: "USDC", decimals: 6, spent24h: "40000000", maxDailySpend: "1000000000" },
+    ]);
+  });
+
+  it("reports every permission the policy enforces", async () => {
+    const strict = compilePolicy({ wallet: { address: DEMO.agentWallet }, permissions: { blocked_functions: ["setApprovalForAll"] } });
+    const { call } = await start({ policy: strict });
+    const p = await (await call("/v1/policy")).json();
+    expect(p.address).toBe(DEMO.agentWallet);
+    expect(p.blockedFunctions).toEqual(["setApprovalForAll"]);
+    expect(p.enforceSelfRecipient).toBe(true);
   });
 
   it("requires the bearer token when configured", async () => {
